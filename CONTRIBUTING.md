@@ -24,4 +24,4 @@ Run `scripts/notices.sh` after a dependency change and `python3 scripts/brand.py
 
 ## Release
 
-Update `CHANGELOG.md`, then push a `v*` tag. The workflow creates a draft release for you to review.
+Replace `(unreleased)` with the date in `CHANGELOG.md`, then push the matching `v*` tag. The workflow refuses a version without a dated section, and creates a draft release with those notes for you to review.

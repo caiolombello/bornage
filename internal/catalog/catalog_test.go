@@ -163,3 +163,18 @@ func TestPolicy(t *testing.T) {
 		t.Fatal(string(data))
 	}
 }
+
+func TestPolicyDeniesLambdaVariables(t *testing.T) {
+	deny := `"Effect": "Deny",
+      "Action": [
+        "kms:Decrypt"
+      ],
+      "Resource": "*"
+    }`
+	for name, want := range map[string]bool{"lambda list-functions": true, "ec2 describe-vpcs": false} {
+		data, err := Policy([]*Op{Find(name)}, []string{"us-east-1"})
+		if err != nil || strings.Contains(string(data), deny) != want {
+			t.Errorf("%s: %s", name, data)
+		}
+	}
+}

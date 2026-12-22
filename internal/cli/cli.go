@@ -375,6 +375,7 @@ func (a *app) policyCmd() *cobra.Command {
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
 operations, or for trace. With targets selected it is limited to their Regions.
+With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  baliza policy -t lab-east --operation "ec2 describe-instances"
   baliza policy --trace`,
