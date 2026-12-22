@@ -83,8 +83,10 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 
 func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report.Record, bool, string) {
 	args := append([]string{r.op.Service, r.op.Command}, r.op.Extra...)
-	args = append(args, "--max-items", "1000")
-	if !r.op.NativePageSize {
+	if !r.op.Unpaged {
+		args = append(args, "--max-items", "1000")
+	}
+	if !r.op.Unpaged && !r.op.NativePageSize {
 		args = append(args, "--page-size", "100")
 	}
 	args = append(args, "--query", Projection(r.op, r.fields))
@@ -132,6 +134,9 @@ func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report
 	slices.SortStableFunc(out, func(a, b report.Record) int {
 		return strings.Compare(a.Get(key).(string), b.Get(key).(string))
 	})
+	if len(out) > sourceLimit { // only an unpaged operation can get here
+		return out[:sourceLimit], true, ""
+	}
 	return out, *reply.More, ""
 }
 
@@ -204,7 +209,7 @@ func (r read) match(rec report.Record) bool {
 	for _, c := range r.where {
 		switch v := rec.Get(c.field.Name).(type) {
 		case []string:
-			if !slices.Contains(v, c.text) {
+			if s, ok := c.value.(string); !ok || !slices.Contains(v, s) {
 				return false
 			}
 		default:

@@ -148,6 +148,9 @@ func Response(a Account, operation string) any {
 		}
 		face("storefront", "interface", "public-a", "edge", obj{"Status": "attached"})
 		face("orders", "interface", "data-a", "data", obj{"Status": "attached"})
+		face("egress", "nat_gateway", "public-a", "edge", obj{"Status": "attached"})
+		face("logs-a", "vpc_endpoint", "app-a", "app", obj{"Status": "attached"})
+		face("logs-b", "vpc_endpoint", "app-b", "app", obj{"Status": "attached"})
 		face("receipts", "lambda", "app-a", "app", obj{"Status": "attached"})
 		return obj{"NetworkInterfaces": interfaces}
 	case "ec2 describe-subnets":
@@ -161,6 +164,67 @@ func Response(a Account, operation string) any {
 		return obj{"Vpcs": list{
 			obj{"VpcId": vpc, "State": "available", "IsDefault": false, "CidrBlock": "10.20.0.0/16", "OwnerId": a.ID, "Tags": tags("main")},
 			obj{"VpcId": id("vpc-", "default"), "State": "available", "IsDefault": true, "CidrBlock": "172.31.0.0/16", "OwnerId": a.ID},
+		}}
+	case "ec2 describe-route-tables":
+		table := func(name string, main bool, routes list, members ...string) obj {
+			associations := list{}
+			if main {
+				associations = append(associations, obj{"Main": true, "RouteTableAssociationId": id("rtbassoc-", name), "RouteTableId": id("rtb-", name)})
+			}
+			for _, s := range members {
+				associations = append(associations, obj{"Main": false, "RouteTableAssociationId": id("rtbassoc-", s), "RouteTableId": id("rtb-", name), "SubnetId": id("subnet-", s)})
+			}
+			local := obj{"DestinationCidrBlock": "10.20.0.0/16", "GatewayId": "local", "Origin": "CreateRouteTable", "State": "active"}
+			return obj{"RouteTableId": id("rtb-", name), "VpcId": vpc, "OwnerId": a.ID, "Associations": associations, "PropagatingVgws": list{}, "Routes": append(list{local}, routes...), "Tags": tags(name)}
+		}
+		return obj{"RouteTables": list{
+			table("main", true, nil),
+			table("public", false, list{obj{"DestinationCidrBlock": "0.0.0.0/0", "GatewayId": id("igw-", "main"), "Origin": "CreateRoute", "State": "active"}}, "public-a"),
+			table("private", false, list{
+				obj{"DestinationCidrBlock": "0.0.0.0/0", "NatGatewayId": id("nat-", "main"), "Origin": "CreateRoute", "State": "active"},
+				obj{"DestinationPrefixListId": "pl-63a5400a", "GatewayId": id("vpce-", "s3"), "Origin": "CreateRoute", "State": "active"},
+				obj{"DestinationCidrBlock": "10.99.0.0/16", "VpcPeeringConnectionId": id("pcx-", "old"), "Origin": "CreateRoute", "State": "blackhole"},
+			}, "app-a", "app-b"),
+		}}
+	case "ec2 describe-internet-gateways":
+		return obj{"InternetGateways": list{
+			obj{"InternetGatewayId": id("igw-", "main"), "OwnerId": a.ID, "Attachments": list{obj{"State": "available", "VpcId": vpc}}, "Tags": tags("main")},
+			obj{"InternetGatewayId": id("igw-", "spare"), "OwnerId": a.ID, "Attachments": list{}, "Tags": list{}},
+		}}
+	case "ec2 describe-nat-gateways":
+		return obj{"NatGateways": list{obj{"NatGatewayId": id("nat-", "main"), "State": "available", "ConnectivityType": "public", "CreateTime": stamp(2), "VpcId": vpc, "SubnetId": id("subnet-", "public-a"), "Tags": tags("egress"),
+			"NatGatewayAddresses": list{obj{"AllocationId": id("eipalloc-", "egress"), "NetworkInterfaceId": id("eni-", "egress"), "PrivateIp": "10.20.0.9", "PublicIp": "203.0.113.10", "IsPrimary": true, "Status": "succeeded"}}}}}
+	case "ec2 describe-addresses":
+		return obj{"Addresses": list{
+			obj{"AllocationId": id("eipalloc-", "egress"), "PublicIp": "203.0.113.10", "Domain": "vpc", "AssociationId": id("eipassoc-", "egress"), "NetworkInterfaceId": id("eni-", "egress"), "NetworkInterfaceOwnerId": a.ID, "PrivateIpAddress": "10.20.0.9", "Tags": tags("egress")},
+			obj{"AllocationId": id("eipalloc-", "bastion"), "PublicIp": "203.0.113.11", "Domain": "vpc", "AssociationId": id("eipassoc-", "bastion"), "InstanceId": id("i-", "bastion"), "NetworkInterfaceId": id("eni-", "bastion"), "NetworkInterfaceOwnerId": a.ID, "PrivateIpAddress": "10.20.9.10", "Tags": tags("bastion")},
+			obj{"AllocationId": id("eipalloc-", "forgotten"), "PublicIp": "203.0.113.12", "Domain": "vpc"},
+		}}
+	case "ec2 describe-vpc-endpoints":
+		endpoint := func(name, kind, service string, extra obj) obj {
+			e := obj{"VpcEndpointId": id("vpce-", name), "VpcEndpointType": kind, "VpcId": vpc, "ServiceName": "com.amazonaws." + a.Region + "." + service, "State": "available", "PolicyDocument": Secret, "OwnerId": a.ID,
+				"CreationTimestamp": "2026-03-04T09:00:00.123000+00:00", "PrivateDnsEnabled": kind == "Interface", "RouteTableIds": list{}, "SubnetIds": list{}, "Groups": list{}, "NetworkInterfaceIds": list{}, "Tags": tags(name)}
+			for k, v := range extra {
+				e[k] = v
+			}
+			return e
+		}
+		return obj{"VpcEndpoints": list{
+			endpoint("s3", "Gateway", "s3", obj{"RouteTableIds": ids("rtb-", "private")}),
+			endpoint("logs", "Interface", "logs", obj{"SubnetIds": ids("subnet-", "app-a", "app-b"), "Groups": sg("app"), "NetworkInterfaceIds": ids("eni-", "logs-a", "logs-b")}),
+		}}
+	case "elbv2 describe-target-groups":
+		target := func(name, kind string, port int, balancers ...string) obj {
+			arns := list{}
+			for _, b := range balancers {
+				arns = append(arns, arn("elasticloadbalancing", "loadbalancer/"+b))
+			}
+			return obj{"TargetGroupName": name, "TargetGroupArn": arn("elasticloadbalancing", "targetgroup/"+name+"/73e2d6bc24d8a067"), "TargetType": kind, "Protocol": "HTTP", "Port": port, "VpcId": vpc,
+				"HealthCheckEnabled": true, "HealthCheckPath": "/" + Secret, "Matcher": obj{"HttpCode": "200"}, "LoadBalancerArns": arns}
+		}
+		return obj{"TargetGroups": list{
+			target("checkout-web", "instance", 8080, "app/storefront/50dc6c495c0c9188"),
+			target("checkout-old", "ip", 80),
 		}}
 	case "elbv2 describe-load-balancers":
 		zones := list{}
@@ -180,9 +244,12 @@ func Response(a Account, operation string) any {
 				members = append(members, obj{"InstanceId": id("i-", h.name), "LifecycleState": "InService", "HealthStatus": "Healthy"})
 			}
 			return obj{"AutoScalingGroupName": name, "AutoScalingGroupARN": arn("autoscaling", "autoScalingGroup:11111111-2222-3333-4444-555555555555:autoScalingGroupName/"+name),
-				"MinSize": 2, "MaxSize": 80, "DesiredCapacity": to - from, "HealthCheckType": "ELB", "Instances": members}
+				"MinSize": 2, "MaxSize": 80, "DesiredCapacity": to - from, "HealthCheckType": "ELB", "Instances": members,
+				"VPCZoneIdentifier": id("subnet-", "app-a") + "," + id("subnet-", "app-b"), "TargetGroupARNs": list{}}
 		}
-		return obj{"AutoScalingGroups": list{group("checkout", 0, 60), group("worker", 60, 98)}}
+		checkout := group("checkout", 0, 60)
+		checkout["TargetGroupARNs"] = list{arn("elasticloadbalancing", "targetgroup/checkout-web/73e2d6bc24d8a067")}
+		return obj{"AutoScalingGroups": list{checkout, group("worker", 60, 98)}}
 	case "rds describe-db-instances":
 		db := func(name, engine, version string, public bool) obj {
 			return obj{"DBInstanceIdentifier": name, "DBInstanceArn": arn("rds", "db:"+name), "DBInstanceStatus": "available", "Engine": engine, "EngineVersion": version,
@@ -190,7 +257,27 @@ func Response(a Account, operation string) any {
 				"DBSubnetGroup":     obj{"VpcId": vpc, "Subnets": list{obj{"SubnetIdentifier": id("subnet-", "data-a")}, obj{"SubnetIdentifier": id("subnet-", "data-b")}}},
 				"VpcSecurityGroups": list{obj{"VpcSecurityGroupId": id("sg-", "data"), "Status": "active"}}}
 		}
-		return obj{"DBInstances": list{db("orders", "postgres", "17.4", false), db("reporting", "mysql", "8.4.5", true)}}
+		return obj{"DBInstances": list{db("orders", "postgres", "17.4", false), db("reporting", "mysql", "8.4.5", true),
+			db("ledger-1", "aurora-postgresql", "17.4", false), db("ledger-2", "aurora-postgresql", "17.4", false)}}
+	case "rds describe-db-clusters":
+		return obj{"DBClusters": list{obj{"DBClusterIdentifier": "ledger", "DBClusterArn": arn("rds", "cluster:ledger"), "Status": "available", "Engine": "aurora-postgresql", "EngineVersion": "17.4",
+			"DatabaseName": Secret, "MasterUsername": Secret, "Endpoint": Secret, "MultiAZ": true, "StorageEncrypted": true, "DeletionProtection": true, "BackupRetentionPeriod": 14,
+			"DBClusterMembers":  list{obj{"DBInstanceIdentifier": "ledger-1", "IsClusterWriter": true}, obj{"DBInstanceIdentifier": "ledger-2", "IsClusterWriter": false}},
+			"VpcSecurityGroups": list{obj{"VpcSecurityGroupId": id("sg-", "data"), "Status": "active"}}}}}
+	case "acm list-certificates":
+		certificate := func(n int, domain, status string, more obj) obj {
+			c := obj{"CertificateArn": arn("acm", fmt.Sprintf("certificate/00000000-0000-4000-8000-%012d", n)), "DomainName": domain, "Status": status, "Type": "AMAZON_ISSUED", "KeyAlgorithm": "RSA_2048",
+				"SubjectAlternativeNameSummaries": list{domain}, "InUse": status == "ISSUED", "RenewalEligibility": "INELIGIBLE", "CreatedAt": stamp(0)}
+			for k, v := range more {
+				c[k] = v
+			}
+			return c
+		}
+		return obj{"CertificateSummaryList": list{
+			certificate(1, "*.storefront.example.com", "ISSUED", obj{"NotBefore": stamp(0), "NotAfter": stamp(395), "RenewalEligibility": "ELIGIBLE"}),
+			certificate(2, "legacy.example.com", "ISSUED", obj{"NotBefore": stamp(-340), "NotAfter": stamp(25), "Type": "IMPORTED", "KeyAlgorithm": "EC_prime256v1"}),
+			certificate(3, "draft.example.com", "PENDING_VALIDATION", nil),
+		}}
 	case "lambda list-functions":
 		env := obj{"Variables": obj{"API_TOKEN": Secret}}
 		return obj{"Functions": list{

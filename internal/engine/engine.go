@@ -31,6 +31,10 @@ var (
 	ErrTable     = errors.New("target has no Steampipe connection configured")
 	ErrTrace     = errors.New("invalid trace request: one target, one resource ID, depth 1-6")
 	ErrAudit     = errors.New("cannot write the audit log, refusing to run")
+
+	ErrSnapshot       = errors.New("not a valid bornage snapshot file")
+	ErrSnapshotTarget = errors.New("a snapshot covers exactly one target")
+	ErrSnapshotScope  = errors.New("the snapshots cover different accounts or Regions")
 )
 
 type Engine struct {

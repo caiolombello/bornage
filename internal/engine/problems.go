@@ -22,6 +22,7 @@ var problems = map[string]report.Problem{
 	"not_found":             {Hint: "no resource with this ID in the observed inventory"},
 	"search_incomplete":     {Hint: "the ID was not seen, but some reads failed or stopped early, so it may exist"},
 	"ambiguous_id":          {Hint: "several resource types share this name, use type/name"},
+	"not_compared":          {Hint: "one side lacks this read, or some names were withheld, so changes here may be missing"},
 	"config_invalid":        {Hint: "run: bornage target list"},
 }
 

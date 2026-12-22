@@ -83,7 +83,10 @@ func aws(args []string) {
 	} else {
 		op := catalog.Find(operation)
 		paging := []string{"--max-items", "1000", "--page-size", "100"}
-		if operation == "elbv2 describe-load-balancers" {
+		switch operation {
+		case "ec2 describe-addresses":
+			paging = nil // no paginator, so the real CLI knows neither option
+		case "elbv2 describe-load-balancers", "elbv2 describe-target-groups":
 			// The real CLI takes --page-size here for the native PageSize
 			// parameter, turns pagination off and then refuses --max-items.
 			if slices.Contains(flags, "--page-size") {

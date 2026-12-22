@@ -38,6 +38,10 @@ func Version() string {
 var (
 	errUsage  = errors.New("invalid arguments, see: bornage --help")
 	errOutput = errors.New("cannot write output")
+
+	errSaved      = errors.New("the snapshot file already exists, left unchanged")
+	errNoSave     = errors.New("cannot write the snapshot file")
+	errNoSnapshot = errors.New("cannot open the snapshot file")
 )
 
 // printable lists every error allowed on stderr. Anything else, including
@@ -45,6 +49,7 @@ var (
 var printable = []error{
 	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
+	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
 }
 
@@ -200,7 +205,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -300,6 +305,124 @@ edge is not proof of no dependency: only catalog fields are followed.`,
 	}
 	cmd.Flags().IntVar(&depth, "depth", 3, "hops to follow, 1-6")
 	return a.scopeFlags(cmd)
+}
+
+func (a *app) snapshotCmd() *cobra.Command {
+	var operations []string
+	cmd := &cobra.Command{
+		Use:   "snapshot FILE",
+		Short: "Save the inventory of one target to a file, for a later diff",
+		Long: `Save the inventory of one target to a file, for a later diff.
+
+Reads every catalog operation with every field, or the ones you name. The file
+is created for your user only and never overwritten. bornage keeps no copy and
+does not encrypt it. FILE "-" writes to standard output, so you can pipe the
+snapshot into an encryption tool.`,
+		Example: `  bornage snapshot -t lab-east before.json
+  bornage snapshot -t lab-east - | age -r age1... > before.json.age`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			// Fail on a bad path before AWS is contacted.
+			out := a.out
+			var file *os.File
+			if args[0] != "-" {
+				file, err = os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+				if errors.Is(err, os.ErrExist) {
+					return errSaved
+				}
+				if err != nil {
+					return errNoSave
+				}
+				out = file
+			}
+			snap, rep, err := e.Snapshot(cmd.Context(), targets, operations)
+			if err == nil && snap != nil {
+				if snap.Encode(out) != nil {
+					err = errNoSave
+				}
+			}
+			if file != nil {
+				if file.Close() != nil && err == nil {
+					err = errNoSave
+				}
+				if err != nil || snap == nil {
+					os.Remove(args[0]) // created above, holds nothing useful
+				}
+				return a.emit(rep, err)
+			}
+			if err == nil && snap == nil {
+				return a.emit(rep, nil)
+			}
+			a.failed = rep.Failed()
+			return err
+		},
+	}
+	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all")
+	return a.scopeFlags(cmd)
+}
+
+func (a *app) diffCmd() *cobra.Command {
+	return a.scopeFlags(&cobra.Command{
+		Use:   "diff BEFORE [AFTER]",
+		Short: "Show what changed between two snapshots, or since one",
+		Long: `Show what changed between two snapshots, or since one.
+
+With two files nothing is contacted. With one file and a target, the same
+operations are read again and compared. A resource is only called added or
+removed when both lists are complete. "-" reads a snapshot from standard input.
+Differences do not change the exit code, look at "matched".`,
+		Example: `  bornage diff before.json after.json
+  bornage diff before.json -t lab-east`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if live := len(a.targets)+len(a.groups) > 0; live == (len(args) == 2) || (len(args) == 2 && args[0] == "-" && args[1] == "-") {
+				return errUsage
+			}
+			if err := a.check(); err != nil {
+				return err
+			}
+			sides := make([]*engine.Snapshot, len(args))
+			for i, path := range args {
+				var err error
+				if sides[i], err = a.open(path); err != nil {
+					return err
+				}
+			}
+			if len(sides) == 2 {
+				return a.emit(engine.Diff(sides[0], sides[1]))
+			}
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			if len(targets) == 1 && !sides[0].Covers(targets[0]) {
+				return engine.ErrSnapshotScope // before AWS is contacted
+			}
+			after, rep, err := e.Snapshot(cmd.Context(), targets, sides[0].Names())
+			if err != nil || after == nil {
+				return a.emit(rep, err)
+			}
+			rep, err = engine.Diff(sides[0], after)
+			rep.Freshness = "live"
+			return a.emit(rep, err)
+		},
+	})
+}
+
+func (a *app) open(path string) (*engine.Snapshot, error) {
+	if path == "-" {
+		return engine.ReadSnapshot(a.in)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errNoSnapshot
+	}
+	defer f.Close()
+	return engine.ReadSnapshot(f)
 }
 
 func (a *app) opsCmd() *cobra.Command {

@@ -49,18 +49,8 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 		return finish()
 	}
 	ops := graphOps()
-	rows := make([][]report.Record, len(ops))
-	res.Sources = make([]report.Source, len(ops))
-	each(len(ops), e.Workers, func(i int) {
-		r := read{op: ops[i], fields: graphFields(ops[i])}
-		s := report.Source{Operation: ops[i].Name()}
-		code := "deadline_or_cancelled"
-		if ctx.Err() == nil {
-			rows[i], s.Truncated, code = e.readAWS(ctx, t, r)
-		}
-		s.Observed, s.Error = len(rows[i]), problem(code)
-		res.Sources[i] = s
-	})
+	var rows [][]report.Record
+	rows, res.Sources = e.readAll(ctx, t, ops, graphFields)
 	known := map[node]bool{}
 	out, in := map[node][]edge{}, map[node][]edge{}
 	for i, op := range ops {

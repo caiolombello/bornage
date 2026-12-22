@@ -241,6 +241,28 @@ func TestSourceLimitIsReported(t *testing.T) {
 	}
 }
 
+// An operation without a paginator can return more than one read should.
+func TestUnpagedOperationIsCapped(t *testing.T) {
+	var rows []string
+	for i := range 1001 {
+		rows = append(rows, fmt.Sprintf(`{"allocation_id":"eipalloc-%017x","public_ip":null,"associated":false}`, 1000-i))
+	}
+	e := setup(t, func(_ context.Context, _ string, a ...string) ([]byte, string) {
+		if slices.Contains(a, "sts") {
+			return []byte(caller), ""
+		}
+		if slices.Contains(a, "--max-items") || slices.Contains(a, "--page-size") {
+			t.Error("paging options sent", a)
+		}
+		return []byte(`{"rows":[` + strings.Join(rows, ",") + `],"more":false}`), ""
+	})
+	rep, err := e.Inventory(t.Context(), pick(t, e, "lab-east"), Inventory{Operation: "ec2 describe-addresses"})
+	res := rep.Results[0]
+	if err != nil || res.Observed != 1000 || !slices.Equal(res.Truncated, []string{"source"}) || res.Records[0].Get("allocation_id") != "eipalloc-00000000000000000" {
+		t.Fatal(err, res.Observed, res.Truncated)
+	}
+}
+
 func TestSQLGrammar(t *testing.T) {
 	for _, bad := range []string{
 		"", "select", "select *", "select * from", "select * from pg_catalog", "select * from aws_iam_user",
@@ -316,6 +338,19 @@ func TestTrace(t *testing.T) {
 	host := run("lab-east", "instance/"+fixture.ID(lab, "i-", "checkout-01"), 1)
 	if !has(host, "referenced_by", "auto_scaling_group", "checkout") || !has(host, "referenced_by", "volume", fixture.ID(lab, "vol-", "checkout-01")) {
 		t.Fatal(host.Records)
+	}
+	// A private subnet reaches the internet through its route table, the NAT
+	// gateway and the Elastic IP behind it.
+	egress := run("lab-east", fixture.ID(lab, "eipalloc-", "egress"), 3)
+	if !has(egress, "referenced_by", "nat_gateway", fixture.ID(lab, "nat-", "main")) || !has(egress, "referenced_by", "route_table", fixture.ID(lab, "rtb-", "private")) {
+		t.Fatal(egress.Records)
+	}
+	// ARNs meet named resources on their name.
+	if got := run("lab-east", "load_balancer/storefront", 2); !has(got, "referenced_by", "target_group", "checkout-web") || !has(got, "referenced_by", "auto_scaling_group", "checkout") {
+		t.Fatal(got.Records)
+	}
+	if got := run("lab-east", "ledger-1", 1); !has(got, "referenced_by", "db_cluster", "ledger") {
+		t.Fatal(got.Records)
 	}
 	if got := run("lab-east", "sg-00000000", 3); code(got) != "not_found" {
 		t.Fatal(code(got))

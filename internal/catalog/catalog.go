@@ -8,14 +8,16 @@ import "strings"
 // Field is one value bornage is willing to return. Anything a service sends
 // that has no Field here is dropped before it reaches bornage's output.
 type Field struct {
-	Name    string   // canonical name, matching the Steampipe column when one exists
-	Path    string   // JMESPath relative to one item
-	SQL     string   // SQL expression, empty when the field is AWS CLI only
-	Kind    Kind     // validation rule applied to every value
-	List    bool     // the value is a list of Kind
-	Ref     string   // node type this value points at
-	Default bool     // returned when no fields are requested
-	Enum    []string // accepted filter values, checked before anything runs
+	Name     string   // canonical name, matching the Steampipe column when one exists
+	Path     string   // JMESPath relative to one item
+	SQL      string   // SQL expression, empty when the field is AWS CLI only
+	Kind     Kind     // validation rule applied to every value
+	List     bool     // the value is a list of Kind
+	Comma    bool     // the list arrives as one comma separated string
+	Ref      string   // node type this value points at
+	Default  bool     // returned when no fields are requested
+	Volatile bool     // changes on its own, so diff ignores it
+	Enum     []string // accepted filter values, checked before anything runs
 }
 
 // Op is one read-only AWS CLI operation.
@@ -30,9 +32,12 @@ type Op struct {
 	// NativePageSize marks an API parameter called PageSize. The AWS CLI then
 	// takes --page-size as manual paging, which rules out --max-items.
 	NativePageSize bool
-	Table          string  // Steampipe table, empty when not available through SQL
-	Action         string  // IAM action required
-	Fields         []Field // Fields[0] is the item key
+	// Unpaged marks an API that returns everything at once. The AWS CLI then
+	// knows neither --max-items nor --page-size.
+	Unpaged bool
+	Table   string  // Steampipe table, empty when not available through SQL
+	Action  string  // IAM action required
+	Fields  []Field // Fields[0] is the item key
 }
 
 func (o *Op) Name() string { return o.Service + " " + o.Command }
@@ -101,6 +106,12 @@ var (
 	instanceStates = []string{"pending", "running", "shutting-down", "terminated", "stopping", "stopped"}
 	alarmStates    = []string{"OK", "ALARM", "INSUFFICIENT_DATA"}
 	volumeStates   = []string{"creating", "available", "in-use", "deleting", "deleted", "error"}
+	natStates      = []string{"pending", "failed", "available", "deleting", "deleted"}
+	natTypes       = []string{"private", "public"}
+	endpointTypes  = []string{"Interface", "Gateway", "GatewayLoadBalancer", "Resource", "ServiceNetwork", "Tunnel"}
+	targetTypes    = []string{"instance", "ip", "lambda", "alb"}
+	certStates     = []string{"PENDING_VALIDATION", "ISSUED", "INACTIVE", "EXPIRED", "VALIDATION_TIMED_OUT", "REVOKED", "FAILED"}
+	certTypes      = []string{"IMPORTED", "AMAZON_ISSUED", "PRIVATE"}
 )
 
 func name() Field {
@@ -181,7 +192,7 @@ var Ops = []Op{
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Default: true},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc", Default: true},
 			{Name: "availability_zone", Path: "AvailabilityZone", SQL: "availability_zone", Kind: Slug, Default: true},
-			{Name: "available_ip_address_count", Path: "AvailableIpAddressCount", SQL: "available_ip_address_count", Kind: Number, Default: true},
+			{Name: "available_ip_address_count", Path: "AvailableIpAddressCount", SQL: "available_ip_address_count", Kind: Number, Default: true, Volatile: true},
 			name(),
 			{Name: "cidr_block", Path: "CidrBlock", SQL: "cidr_block::text", Kind: CIDR},
 			{Name: "map_public_ip_on_launch", Path: "MapPublicIpOnLaunch", SQL: "map_public_ip_on_launch", Kind: Bool},
@@ -201,6 +212,85 @@ var Ops = []Op{
 		},
 	},
 	{
+		// A subnet without an explicit association uses the main route table of
+		// its VPC. The API does not list that link, so neither does this entry.
+		Service: "ec2", Command: "describe-route-tables", Node: "route_table", Items: "RouteTables",
+		Table: "aws_vpc_route_table", Action: "ec2:DescribeRouteTables",
+		Fields: []Field{
+			{Name: "route_table_id", Path: "RouteTableId", SQL: "route_table_id", Kind: ID, Default: true},
+			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc", Default: true},
+			{Name: "main", Path: "contains(not_null(Associations[].Main,`[]`),`true`)", Kind: Bool, Default: true},
+			{Name: "blackhole_routes", Path: "length(not_null(Routes,`[]`)[?State=='blackhole'])", Kind: Number, Default: true},
+			name(),
+			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
+			{Name: "subnet_ids", Path: "Associations[].SubnetId", Kind: ID, List: true, Ref: "subnet"},
+			{Name: "internet_gateway_ids", Path: "Routes[].GatewayId | [?starts_with(@,'igw-')]", Kind: ID, List: true, Ref: "internet_gateway"},
+			{Name: "vpc_endpoint_ids", Path: "Routes[].GatewayId | [?starts_with(@,'vpce-')]", Kind: ID, List: true, Ref: "vpc_endpoint"},
+			{Name: "nat_gateway_ids", Path: "Routes[].NatGatewayId", Kind: ID, List: true, Ref: "nat_gateway"},
+			{Name: "network_interface_ids", Path: "Routes[].NetworkInterfaceId", Kind: ID, List: true, Ref: "network_interface"},
+		},
+	},
+	{
+		Service: "ec2", Command: "describe-internet-gateways", Node: "internet_gateway", Items: "InternetGateways",
+		Table: "aws_vpc_internet_gateway", Action: "ec2:DescribeInternetGateways",
+		Fields: []Field{
+			{Name: "internet_gateway_id", Path: "InternetGatewayId", SQL: "internet_gateway_id", Kind: ID, Default: true},
+			name(),
+			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
+			{Name: "vpc_ids", Path: "Attachments[].VpcId", Kind: ID, List: true, Ref: "vpc", Default: true},
+		},
+	},
+	{
+		Service: "ec2", Command: "describe-nat-gateways", Node: "nat_gateway", Items: "NatGateways",
+		Table: "aws_vpc_nat_gateway", Action: "ec2:DescribeNatGateways",
+		Fields: []Field{
+			{Name: "nat_gateway_id", Path: "NatGatewayId", SQL: "nat_gateway_id", Kind: ID, Default: true},
+			{Name: "state", Path: "State", SQL: "state", Kind: Slug, Default: true, Enum: natStates},
+			{Name: "connectivity_type", Path: "ConnectivityType", Kind: Slug, Default: true, Enum: natTypes},
+			name(),
+			{Name: "create_time", Path: "CreateTime", SQL: "create_time", Kind: Time},
+			{Name: "public_ips", Path: "NatGatewayAddresses[].PublicIp", Kind: IP, List: true},
+			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc", Default: true},
+			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Ref: "subnet", Default: true},
+			{Name: "allocation_ids", Path: "NatGatewayAddresses[].AllocationId", Kind: ID, List: true, Ref: "elastic_ip"},
+			{Name: "network_interface_ids", Path: "NatGatewayAddresses[].NetworkInterfaceId", Kind: ID, List: true, Ref: "network_interface"},
+		},
+	},
+	{
+		Service: "ec2", Command: "describe-addresses", Node: "elastic_ip", Items: "Addresses",
+		Table: "aws_vpc_eip", Action: "ec2:DescribeAddresses", Unpaged: true,
+		Fields: []Field{
+			{Name: "allocation_id", Path: "AllocationId", SQL: "allocation_id", Kind: ID, Default: true},
+			{Name: "public_ip", Path: "PublicIp", SQL: "host(public_ip)", Kind: IP, Default: true},
+			{Name: "associated", Path: "AssociationId!=`null`", Kind: Bool, Default: true},
+			name(),
+			{Name: "private_ip_address", Path: "PrivateIpAddress", SQL: "host(private_ip_address)", Kind: IP},
+			{Name: "instance_id", Path: "InstanceId", SQL: "instance_id", Kind: ID, Ref: "instance"},
+			{Name: "network_interface_id", Path: "NetworkInterfaceId", SQL: "network_interface_id", Kind: ID, Ref: "network_interface"},
+		},
+	},
+	{
+		// Route tables already point at gateway endpoints through their routes.
+		// route_table_ids has no Ref, or every pair would form a loop.
+		Service: "ec2", Command: "describe-vpc-endpoints", Node: "vpc_endpoint", Items: "VpcEndpoints",
+		Table: "aws_vpc_endpoint", Action: "ec2:DescribeVpcEndpoints",
+		Fields: []Field{
+			{Name: "vpc_endpoint_id", Path: "VpcEndpointId", SQL: "vpc_endpoint_id", Kind: ID, Default: true},
+			{Name: "vpc_endpoint_type", Path: "VpcEndpointType", SQL: "vpc_endpoint_type", Kind: Slug, Default: true, Enum: endpointTypes},
+			{Name: "service_name", Path: "ServiceName", SQL: "service_name", Kind: Slug, Default: true},
+			{Name: "state", Path: "State", SQL: "state", Kind: Slug, Default: true},
+			name(),
+			{Name: "private_dns_enabled", Path: "PrivateDnsEnabled", SQL: "private_dns_enabled", Kind: Bool},
+			{Name: "creation_timestamp", Path: "CreationTimestamp", SQL: "creation_timestamp", Kind: Time},
+			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
+			{Name: "route_table_ids", Path: "RouteTableIds[]", Kind: ID, List: true},
+			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
+			{Name: "subnet_ids", Path: "SubnetIds[]", Kind: ID, List: true, Ref: "subnet"},
+			{Name: "network_interface_ids", Path: "NetworkInterfaceIds[]", Kind: ID, List: true, Ref: "network_interface"},
+			{Name: "security_group_ids", Path: "Groups[].GroupId", Kind: ID, List: true, Ref: "security_group"},
+		},
+	},
+	{
 		// Steampipe splits load balancers across tables, so SQL is not offered.
 		Service: "elbv2", Command: "describe-load-balancers", Node: "load_balancer", Items: "LoadBalancers",
 		Owner: "LoadBalancerArn", Action: "elasticloadbalancing:DescribeLoadBalancers", NativePageSize: true,
@@ -216,6 +306,19 @@ var Ops = []Op{
 		},
 	},
 	{
+		Service: "elbv2", Command: "describe-target-groups", Node: "target_group", Items: "TargetGroups",
+		Owner: "TargetGroupArn", Table: "aws_ec2_target_group", Action: "elasticloadbalancing:DescribeTargetGroups", NativePageSize: true,
+		Fields: []Field{
+			{Name: "target_group_name", Path: "TargetGroupName", SQL: "target_group_name", Kind: Slug, Default: true},
+			{Name: "target_type", Path: "TargetType", SQL: "target_type", Kind: Slug, Default: true, Enum: targetTypes},
+			{Name: "protocol", Path: "Protocol", SQL: "protocol", Kind: Slug, Default: true},
+			{Name: "port", Path: "Port", SQL: "port", Kind: Number, Default: true},
+			{Name: "health_check_enabled", Path: "HealthCheckEnabled", SQL: "health_check_enabled", Kind: Bool},
+			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
+			{Name: "load_balancer_names", Path: "LoadBalancerArns[]", Kind: ELBName, List: true, Ref: "load_balancer", Default: true},
+		},
+	},
+	{
 		Service: "autoscaling", Command: "describe-auto-scaling-groups", Node: "auto_scaling_group", Items: "AutoScalingGroups",
 		Owner: "AutoScalingGroupARN", Table: "aws_ec2_autoscaling_group", Action: "autoscaling:DescribeAutoScalingGroups",
 		Fields: []Field{
@@ -225,6 +328,8 @@ var Ops = []Op{
 			{Name: "max_size", Path: "MaxSize", SQL: "max_size", Kind: Number, Default: true},
 			{Name: "health_check_type", Path: "HealthCheckType", SQL: "health_check_type", Kind: Text},
 			{Name: "instance_ids", Path: "Instances[].InstanceId", Kind: ID, List: true, Ref: "instance"},
+			{Name: "subnet_ids", Path: "VPCZoneIdentifier", Kind: ID, List: true, Comma: true, Ref: "subnet"},
+			{Name: "target_group_names", Path: "TargetGroupARNs[]", Kind: ELBName, List: true, Ref: "target_group"},
 		},
 	},
 	{
@@ -244,6 +349,42 @@ var Ops = []Op{
 			{Name: "vpc_id", Path: "DBSubnetGroup.VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
 			{Name: "subnet_ids", Path: "DBSubnetGroup.Subnets[].SubnetIdentifier", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "security_group_ids", Path: "VpcSecurityGroups[].VpcSecurityGroupId", Kind: ID, List: true, Ref: "security_group"},
+		},
+	},
+	{
+		// Amazon DocumentDB and Neptune clusters appear here too.
+		Service: "rds", Command: "describe-db-clusters", Node: "db_cluster", Items: "DBClusters",
+		Owner: "DBClusterArn", Table: "aws_rds_db_cluster", Action: "rds:DescribeDBClusters",
+		Fields: []Field{
+			{Name: "db_cluster_identifier", Path: "DBClusterIdentifier", SQL: "db_cluster_identifier", Kind: Slug, Default: true},
+			{Name: "status", Path: "Status", SQL: "status", Kind: Slug, Default: true},
+			{Name: "engine", Path: "Engine", SQL: "engine", Kind: Slug, Default: true},
+			{Name: "engine_version", Path: "EngineVersion", SQL: "engine_version", Kind: Slug, Default: true},
+			{Name: "multi_az", Path: "MultiAZ", SQL: "multi_az", Kind: Bool},
+			{Name: "storage_encrypted", Path: "StorageEncrypted", SQL: "storage_encrypted", Kind: Bool},
+			{Name: "deletion_protection", Path: "DeletionProtection", SQL: "deletion_protection", Kind: Bool},
+			{Name: "backup_retention_period", Path: "BackupRetentionPeriod", SQL: "backup_retention_period", Kind: Number},
+			{Name: "db_instance_identifiers", Path: "DBClusterMembers[].DBInstanceIdentifier", Kind: Slug, List: true, Ref: "db_instance", Default: true},
+			{Name: "security_group_ids", Path: "VpcSecurityGroups[].VpcSecurityGroupId", Kind: ID, List: true, Ref: "security_group"},
+		},
+	},
+	{
+		// The API hides every key type except RSA 1024 and 2048 unless asked.
+		// Steampipe needs acm:DescribeCertificate for the dates, so SQL is not
+		// offered. Which listener uses a certificate takes one call per load
+		// balancer, so certificates are not part of trace.
+		Service: "acm", Command: "list-certificates", Node: "certificate", Items: "CertificateSummaryList",
+		Extra: []string{"--includes", "keyTypes=RSA_1024,RSA_2048,RSA_3072,RSA_4096,EC_prime256v1,EC_secp384r1,EC_secp521r1"},
+		Owner: "CertificateArn", Action: "acm:ListCertificates",
+		Fields: []Field{
+			{Name: "certificate_arn", Path: "CertificateArn", Kind: ARN, Default: true},
+			{Name: "domain_name", Path: "DomainName", Kind: Domain, Default: true},
+			{Name: "status", Path: "Status", Kind: Slug, Default: true, Enum: certStates},
+			{Name: "not_after", Path: "NotAfter", Kind: Time, Default: true},
+			{Name: "in_use", Path: "InUse", Kind: Bool, Default: true},
+			{Name: "type", Path: "Type", Kind: Slug, Enum: certTypes},
+			{Name: "key_algorithm", Path: "KeyAlgorithm", Kind: Slug},
+			{Name: "renewal_eligibility", Path: "RenewalEligibility", Kind: Slug},
 		},
 	},
 	{
@@ -273,7 +414,7 @@ var Ops = []Op{
 			{Name: "state_value", Path: "StateValue", SQL: "state_value", Kind: Slug, Default: true, Enum: alarmStates},
 			{Name: "namespace", Path: "Namespace", SQL: "namespace", Kind: Text, Default: true},
 			{Name: "metric_name", Path: "MetricName", SQL: "metric_name", Kind: Text, Default: true},
-			{Name: "state_updated_timestamp", Path: "StateUpdatedTimestamp", SQL: "state_updated_timestamp", Kind: Time},
+			{Name: "state_updated_timestamp", Path: "StateUpdatedTimestamp", SQL: "state_updated_timestamp", Kind: Time, Volatile: true},
 			{Name: "actions_enabled", Path: "ActionsEnabled", SQL: "actions_enabled", Kind: Bool},
 		},
 	},
