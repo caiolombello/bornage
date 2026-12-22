@@ -1,0 +1,142 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/caiolombello/baliza/internal/engine"
+	"github.com/caiolombello/baliza/internal/fixture/fixturetest"
+	"github.com/caiolombello/baliza/schema"
+)
+
+// invoke also enforces the output contract shared by every command: nothing
+// sensitive anywhere, errors only on stderr, and no output on a usage error.
+func invoke(t *testing.T, run engine.Runner, want int, args ...string) string {
+	t.Helper()
+	var out, errs bytes.Buffer
+	code := runTest(t.Context(), run, &out, &errs, args)
+	if code != want || strings.Contains(out.String()+errs.String(), "DO_NOT_PRINT") ||
+		(code == 2) != (errs.Len() > 0) || (code == 2 && out.Len() > 0) {
+		t.Fatalf("%q: exit %d, want %d\nstdout %s\nstderr %s", args, code, want, out.String(), errs.String())
+	}
+	return out.String()
+}
+
+func runTest(ctx context.Context, r engine.Runner, out, errs *bytes.Buffer, args []string) int {
+	return run(ctx, args, &app{run: r, in: strings.NewReader(""), out: out}, errs)
+}
+
+func TestDeniedBeforeAnythingStarts(t *testing.T) {
+	fixturetest.Install(t)
+	deny := func(context.Context, string, ...string) ([]byte, string) {
+		t.Error("an adapter started")
+		return nil, "adapter_failed"
+	}
+	base := []string{"aws", "-t", "lab-east", "ec2", "describe-instances"}
+	for _, extra := range []string{"--endpoint-url=https://x.invalid", "--profile=x", "--region=x", "--debug", "--no-sign-request", "--no-verify-ssl",
+		"--query=DO_NOT_PRINT", "--output=text", "--cli-input-json=file://x", "--ca-bundle=x", "--filters=x", "--limit=0", "--limit=1001", "--bytes=0",
+		"--timeout=0s", "--timeout=6m", "--concurrency=0", "--concurrency=9", "--format=yaml", "--target=lab-east", "--target=*", "--group=nope",
+		"--fields=DO_NOT_PRINT", "--where=DO_NOT_PRINT", "--count-by=DO_NOT_PRINT", "DO_NOT_PRINT"} {
+		invoke(t, deny, 2, append(append([]string{}, base...), extra)...)
+	}
+	for _, args := range [][]string{
+		{"aws", "ec2", "describe-instances"}, {"aws", "-t", "lab-east", "ec2", "terminate-instances"}, {"aws", "-t", "lab-east", "secretsmanager", "get-secret-value"},
+		{"aws", "-t", "lab-east", "ec2", "describe-instances;DO_NOT_PRINT"}, {"aws", "-t", "lab-east", "ec2", "describe-instances", "--", "--debug"},
+		{"query", "select * from aws_vpc"}, {"query", "-t", "expired", "select * from aws_vpc"}, {"query", "-t", "lab-east", "DO_NOT_PRINT"},
+		{"trace", "orders"}, {"trace", "-g", "sandbox", "orders"}, {"trace", "-t", "lab-east", "orders", "--depth", "7"},
+		{"doctor", "--live"}, {"doctor", "-t", "lab-east"}, {"policy", "--operation", "DO_NOT_PRINT"}, {"ops", "ec2"}, {"mcp"},
+		{"DO_NOT_PRINT"}, {"--DO_NOT_PRINT"}, {"config", "init"},
+	} {
+		invoke(t, deny, 2, args...)
+	}
+}
+
+func TestReportsMatchTheirSchema(t *testing.T) {
+	fixturetest.Install(t)
+	var s jsonschema.Schema
+	if err := json.Unmarshal(schema.Report, &s); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := s.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		exit int
+		args []string
+	}{
+		{0, []string{"doctor"}}, {0, []string{"doctor", "--live", "-g", "sandbox"}}, {1, []string{"doctor", "--live", "-t", "expired"}},
+		{0, []string{"target", "list"}}, {0, []string{"profile", "list"}}, {0, []string{"context", "list"}},
+		{0, []string{"ops"}}, {0, []string{"ops", "ec2", "describe-instances"}},
+		{0, []string{"aws", "-g", "sandbox", "ec2", "describe-instances", "--limit", "120"}},
+		{0, []string{"aws", "-t", "lab-east", "ec2", "describe-volumes", "--count-by", "encrypted", "-w", "state=available"}},
+		{1, []string{"aws", "-t", "denied", "-t", "lab-east", "rds", "describe-db-instances", "--fields", "*"}},
+		{0, []string{"query", "-t", "lab-east", "select name from aws_vpc"}},
+		{0, []string{"trace", "-t", "lab-east", "orders"}}, {1, []string{"trace", "-t", "denied", "orders"}},
+	} {
+		for _, format := range []string{"compact", "json", "jsonl"} {
+			d := json.NewDecoder(strings.NewReader(invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", format)...)))
+			for d.More() {
+				var v any
+				if err := d.Decode(&v); err != nil {
+					t.Fatal(err)
+				}
+				if err := resolved.Validate(v); err != nil {
+					t.Fatalf("%v: %v", tc.args, err)
+				}
+			}
+		}
+		if out := invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", "table")...); strings.HasPrefix(out, "{") {
+			t.Fatal("table printed JSON")
+		}
+	}
+}
+
+func TestLocalCommands(t *testing.T) {
+	path := fixturetest.Install(t)
+	for want, args := range map[string][]string{
+		"baliza ":                 {"version"},
+		"Read-only AWS inventory": {"--help"},
+		"--count-by":              {"help", "aws"},
+		"urn:baliza:report:v1":    {"schema"},
+		"us-west-2":               {"policy", "-g", "sandbox"},
+		"rds:DescribeDBInstances": {"policy", "--trace"},
+		"bash completion":         {"completion", "bash"},
+		"lab-east":                {"__complete", "aws", "--target", ""},
+	} {
+		var out, errs bytes.Buffer
+		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || !strings.Contains(out.String(), want) {
+			t.Errorf("%v: exit %d %s", args, code, errs.String())
+		}
+	}
+	t.Setenv("BALIZA_CONFIG", filepath.Join(t.TempDir(), "sub", "config.json"))
+	invoke(t, nil, 2, "target", "list")
+	invoke(t, nil, 0, "config", "init")
+	invoke(t, nil, 0, "target", "list")
+	t.Setenv("BALIZA_CONFIG", path)
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, nil, 2, "aws", "-t", "lab-east", "ec2", "describe-vpcs")
+	invoke(t, nil, 1, "doctor")
+}
+
+type broken struct{}
+
+func (broken) Write([]byte) (int, error) { return 0, errors.New("DO_NOT_PRINT") }
+
+func TestWriteFailureIsAnError(t *testing.T) {
+	fixturetest.Install(t)
+	var errs bytes.Buffer
+	if code := run(t.Context(), []string{"ops"}, &app{out: broken{}}, &errs); code != 2 || errs.String() != "baliza: cannot write output\n" {
+		t.Fatal(code, errs.String())
+	}
+}

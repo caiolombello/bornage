@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>baliza: read AWS inside the limits you set</title>
+<meta name="description" content="A read-only AWS inventory CLI and MCP server. You name the accounts. Every answer states its scope and what it left out.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="baliza">
+<meta property="og:description" content="Read AWS inside the limits you set.">
+<meta property="og:image" content="social.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="logo" href="#main" aria-label="baliza, top of page">
+    <svg viewBox="0 0 177 64" width="133" height="48" aria-hidden="true"><path class="ink" fill-rule="evenodd" d="M0 4.5h12v23.5h12a12 12 0 0 1 0 24h-24zM12 36v8h12a4 4 0 0 0 0-8zM72 28h-16a12 12 0 0 0 0 24h16zM62 36v8h-6a4 4 0 0 1 0-8zM80 4h10v48h-10zM98 28h10v24h-10zM116 28h25v8l-12 8h12v8h-25v-8l12-8h-12zM177 28h-16a12 12 0 0 0 0 24h16zM167 36v8h-6a4 4 0 0 1 0-8z"/><path class="red" d="M0 4h12v8h-12zM0 20h12v8h-12zM0 36h12v8h-12zM0 52h12l-6 8zM98 12h10v8h-10z"/></svg>
+  </a>
+  <nav aria-label="Page">
+    <a href="#answers">Answers</a>
+    <a href="#limits">Limits</a>
+    <a href="#agents">Agents</a>
+    <a href="https://github.com/caiolombello/baliza">Source</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="pitch">
+    <h1>Read AWS inside the limits you set.</h1>
+    <p class="lead">baliza is a read-only inventory CLI and MCP server. You name the accounts it may read. Every answer says which account it covers and what it left out.</p>
+    <p><a class="button" href="#start">Try it without an AWS account</a></p>
+  </div>
+  <figure class="term">
+    <figcaption>What uses the database security group?</figcaption>
+    <div class="scroll" tabindex="0" role="region" aria-label="Terminal output of baliza trace">
+<pre><b>$ baliza trace -t lab-east sg-26709591c03e9cd19</b>
+<i aria-hidden="true">▌</i> lab-east  111111111111  us-east-1
+DIRECTION       TYPE                ID                      VIA
+references      security_group      sg-522a3c344bb7d9096    ingress_group_ids
+references      vpc                 vpc-2eaab44b18419b310   vpc_id
+referenced_by   db_instance         <mark>orders</mark>                  security_group_ids
+referenced_by   db_instance         <mark>reporting</mark>               security_group_ids
+referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
+  6 returned, 6 matched, 330 observed</pre>
+    </div>
+    <p class="note">Synthetic account. Two columns and one row are omitted here for width.</p>
+  </figure>
+</section>
+
+<section id="answers">
+  <h2>An answer you can check</h2>
+  <p class="intro">An empty list can mean nothing exists, or that a session expired. baliza keeps those apart. This is one report with a denied account in it.</p>
+  <div class="split">
+    <div class="scroll" tabindex="0" role="region" aria-label="Example JSON report">
+<pre>{
+  "schema": "baliza/v1",
+  "freshness": "live",
+  <mark>"partial": true</mark>,
+  "results": [
+    {
+      "scope": { "target": "lab-east", … },
+      "observed": 2, "matched": 2, "returned": 2,
+      "truncated": [],
+      "records": [ … ]
+    },
+    {
+      "scope": { "target": "denied", … },
+      "error": {
+        "code": <mark>"access_denied"</mark>,
+        "retryable": false, …
+      },
+      "records": []
+    }
+  ]
+}</pre>
+    </div>
+    <dl>
+      <dt>scope</dt><dd>The account and Region behind each result. On the AWS CLI path the role is confirmed with STS before anything is read.</dd>
+      <dt>observed, matched, returned</dt><dd>Rows read, rows left after filters, and rows shown. A short list is never mistaken for a small account.</dd>
+      <dt>truncated</dt><dd>Which limit cut the answer: the source, the record limit or the byte limit.</dd>
+      <dt>error</dt><dd>A stable code for one account. The other accounts still answer.</dd>
+    </dl>
+  </div>
+</section>
+
+<section id="limits">
+  <h2>Limits it holds</h2>
+  <p class="intro">A dedicated read-only IAM role is still your main control. baliza prints the policy for it with <code>baliza policy</code>.</p>
+  <ul class="rules">
+    <li><strong>Eleven operations.</strong> Instances, volumes, security groups, interfaces, subnets, VPCs, load balancers, scaling groups, databases, functions and metric alarms. Nothing else runs.</li>
+    <li><strong>Declared fields only.</strong> Lambda environment variables, free-text descriptions and every tag except Name are dropped before baliza sees them.</li>
+    <li><strong>No passthrough.</strong> Profiles, endpoints and AWS flags cannot be set from the command line. SQL is parsed and written again.</li>
+    <li><strong>No default account.</strong> There is no wildcard and no “all”. A target you did not name is not read.</li>
+    <li><strong>Optional audit log.</strong> One local line per run, with scope and outcome. If it cannot be written, nothing runs.</li>
+  </ul>
+</section>
+
+<section id="agents">
+  <h2>For agents</h2>
+  <p class="intro">The same limits over MCP. Targets are fixed when the process starts, so a prompt can narrow the scope but never widen it.</p>
+  <div class="split">
+    <div class="scroll" tabindex="0" role="region" aria-label="MCP client configuration">
+<pre>{
+  "mcpServers": {
+    "baliza": {
+      "command": "baliza",
+      "args": ["mcp", "--target", "lab-east",
+               "--bytes", "16384"]
+    }
+  }
+}</pre>
+    </div>
+    <table>
+      <caption>Output size, 100 synthetic instances</caption>
+      <thead><tr><th scope="col">Command</th><th scope="col">Bytes</th></tr></thead>
+      <tbody>
+        <tr><td>AWS CLI, full JSON</td><td>401,230</td></tr>
+        <tr><td>AWS CLI, hand-written <kbd>--query</kbd></td><td>10,640</td></tr>
+        <tr><td><kbd>baliza aws</kbd></td><td>9,634</td></tr>
+        <tr><td><kbd>baliza aws --count-by</kbd></td><td>403</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="after">If you already write your own <code>--query</code>, listing rows saves you little. Counting and tracing are where the size drops.</p>
+</section>
+
+<section id="start">
+  <h2>Try it without an AWS account</h2>
+  <p class="intro">The demo builds baliza and two fake adapters, then runs them in an empty environment. It needs Go 1.26 on macOS or Linux.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Commands to run the demo">
+<pre>git clone https://github.com/caiolombello/baliza
+cd baliza
+scripts/offline.sh</pre>
+  </div>
+  <p class="after">To read a real account you need the AWS CLI v2 and a named profile that assumes a role. Then run <code>baliza config init</code> and <code>baliza doctor</code>.</p>
+</section>
+</main>
+
+<footer>
+  <p>A <em>baliza</em> is the striped rod surveyors plant to mark a limit.</p>
+  <p>Apache-2.0. Not affiliated with Amazon Web Services or Turbot.</p>
+</footer>
+</body>
+</html>

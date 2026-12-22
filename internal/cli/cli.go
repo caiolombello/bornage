@@ -1,0 +1,466 @@
+// Package cli maps commands and flags to the engine.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/caiolombello/baliza/internal/catalog"
+	"github.com/caiolombello/baliza/internal/config"
+	"github.com/caiolombello/baliza/internal/engine"
+	"github.com/caiolombello/baliza/internal/mcpserver"
+	"github.com/caiolombello/baliza/internal/report"
+	"github.com/caiolombello/baliza/schema"
+)
+
+// version is set by release builds.
+var version = ""
+
+// Version reports the release version or the module version of a source build.
+func Version() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
+var (
+	errUsage  = errors.New("invalid arguments, see: baliza --help")
+	errOutput = errors.New("cannot write output")
+)
+
+// printable lists every error allowed on stderr. Anything else, including
+// Cobra diagnostics that quote user input, collapses into errUsage.
+var printable = []error{
+	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
+	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
+	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
+}
+
+type app struct {
+	run      engine.Runner
+	in       io.Reader
+	out      io.Writer
+	terminal bool
+
+	output  report.Options
+	targets []string
+	groups  []string
+	workers int
+	timeout time.Duration
+	failed  bool
+}
+
+// Run executes one command. Exit codes: 0 success, 1 a check, scope or
+// source failed, 2 usage or configuration error.
+func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
+	return run(ctx, args, &app{run: engine.Execute, in: in, out: out, terminal: isTerminal(out)}, stderr)
+}
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func run(ctx context.Context, args []string, a *app, stderr io.Writer) int {
+	root := a.root()
+	root.SetArgs(args)
+	root.SetIn(a.in)
+	root.SetOut(a.out)
+	root.SetErr(stderr)
+	if err := root.ExecuteContext(ctx); err != nil {
+		message := errUsage
+		for _, known := range printable {
+			if errors.Is(err, known) {
+				message = known
+			}
+		}
+		fmt.Fprintln(stderr, "baliza:", message)
+		return 2
+	}
+	if a.failed {
+		return 1
+	}
+	return 0
+}
+
+func (a *app) emit(r report.Report, err error) error {
+	if err != nil {
+		return err
+	}
+	o := a.output
+	if o.Format == "auto" {
+		o.Format = "compact"
+		if a.terminal {
+			o.Format = "table"
+		}
+	}
+	data, err := report.Render(r, o)
+	if err != nil {
+		return err
+	}
+	if _, err := a.out.Write(data); err != nil {
+		return errOutput
+	}
+	a.failed = r.Failed()
+	return nil
+}
+
+// check rejects bad output options before any adapter starts.
+func (a *app) check() error {
+	o := a.output
+	if o.Format == "auto" {
+		o.Format = "compact"
+	}
+	return o.Validate()
+}
+
+func (a *app) scoped() (*engine.Engine, []config.Target, error) {
+	if err := a.check(); err != nil {
+		return nil, nil, err
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		return nil, nil, err
+	}
+	targets, err := cfg.Select(a.targets, a.groups)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.engine(cfg, "cli"), targets, nil
+}
+
+func (a *app) engine(cfg *config.Config, caller string) *engine.Engine {
+	e := engine.New(cfg, a.run, caller)
+	e.Workers, e.Timeout = a.workers, a.timeout
+	return e
+}
+
+func (a *app) scopeFlags(cmd *cobra.Command) *cobra.Command {
+	f := cmd.Flags()
+	f.StringArrayVarP(&a.targets, "target", "t", nil, "configured target, repeatable")
+	f.StringArrayVarP(&a.groups, "group", "g", nil, "configured group of targets, repeatable")
+	f.IntVar(&a.workers, "concurrency", 4, "simultaneous adapter processes, 1-8")
+	f.DurationVar(&a.timeout, "timeout", 30*time.Second, "deadline for the whole command, up to 5m")
+	names := func(pick func(*config.Config) []string) cobra.CompletionFunc {
+		return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+			cfg, err := config.Load(config.Path())
+			if err != nil {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return pick(cfg), cobra.ShellCompDirectiveNoFileComp
+		}
+	}
+	_ = cmd.RegisterFlagCompletionFunc("target", names(func(c *config.Config) (out []string) {
+		for _, t := range c.Targets {
+			out = append(out, t.Name)
+		}
+		return out
+	}))
+	_ = cmd.RegisterFlagCompletionFunc("group", names(func(c *config.Config) (out []string) {
+		for g := range c.Groups {
+			out = append(out, g)
+		}
+		return out
+	}))
+	return cmd
+}
+
+func (a *app) root() *cobra.Command {
+	root := &cobra.Command{
+		Use:   "baliza",
+		Short: "Read-only AWS inventory with explicit scope, for terminals and agents",
+		Long: `Read-only AWS inventory with explicit scope, for terminals and agents.
+
+You name the accounts it may read. Every answer states which account and
+Region it covers, how much was read and what was left out.`,
+		Version: Version(), SilenceErrors: true, SilenceUsage: true,
+	}
+	root.SetVersionTemplate("baliza {{.Version}}\n")
+	root.CompletionOptions.HiddenDefaultCmd = false
+	root.SetFlagErrorFunc(func(*cobra.Command, error) error { return errUsage })
+	f := root.PersistentFlags()
+	f.StringVarP(&a.output.Format, "format", "o", "auto", "table, compact, json or jsonl. auto is table on a terminal, compact otherwise")
+	f.IntVar(&a.output.Limit, "limit", 100, "records returned across all targets, 1-1000")
+	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
+	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
+
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
+		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error { return a.write([]byte("baliza " + Version() + "\n")) }})
+	return root
+}
+
+func (a *app) write(data []byte) error {
+	if _, err := a.out.Write(data); err != nil {
+		return errOutput
+	}
+	return nil
+}
+
+func (a *app) awsCmd() *cobra.Command {
+	var in engine.Inventory
+	cmd := &cobra.Command{
+		Use:   "aws SERVICE OPERATION",
+		Short: "Run one catalog operation through the AWS CLI",
+		Long: `Run one catalog operation through the AWS CLI.
+
+The identity behind each target is confirmed before anything is read.
+Run "baliza ops" for the operations and "baliza ops SERVICE OPERATION" for fields.`,
+		Example: `  baliza aws -t lab-east ec2 describe-instances --where instance_state=running
+  baliza aws -g sandbox ec2 describe-instances --count-by instance_type
+  baliza aws -t lab-east rds describe-db-instances --fields engine,publicly_accessible`,
+		Args: cobra.ExactArgs(2),
+		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) (out []string, _ cobra.ShellCompDirective) {
+			for i := range catalog.Ops {
+				op := &catalog.Ops[i]
+				if len(args) == 0 {
+					out = append(out, op.Service)
+				} else if len(args) == 1 && args[0] == op.Service {
+					out = append(out, op.Command)
+				}
+			}
+			return out, cobra.ShellCompDirectiveNoFileComp
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			in.Operation = strings.Join(args, " ")
+			return a.emit(e.Inventory(cmd.Context(), targets, in))
+		},
+	}
+	f := cmd.Flags()
+	f.StringSliceVar(&in.Fields, "fields", nil, `fields to return, comma separated, "*" for all`)
+	f.StringArrayVarP(&in.Where, "where", "w", nil, "keep rows where field=value, repeatable, all must match")
+	f.StringVar(&in.CountBy, "count-by", "", "return counts grouped by this field instead of rows")
+	return a.scopeFlags(cmd)
+}
+
+func (a *app) queryCmd() *cobra.Command {
+	return a.scopeFlags(&cobra.Command{
+		Use:   "query SQL",
+		Short: "Run a constrained SELECT through Steampipe",
+		Long: `Run a constrained SELECT through Steampipe.
+
+  SELECT columns FROM table [WHERE column = literal [AND ...]] [LIMIT n]
+
+The statement is parsed and rewritten with the target's connection, account
+and Region. Tables and columns come from "baliza ops".`,
+		Example: `  baliza query -t lab-east "select volume_id, size from aws_ebs_volume where encrypted = false"`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Query(cmd.Context(), targets, args[0]))
+		},
+	})
+}
+
+func (a *app) traceCmd() *cobra.Command {
+	depth := 3
+	cmd := &cobra.Command{
+		Use:   "trace ID",
+		Short: "Show what a resource references and what references it",
+		Long: `Show what a resource references and what references it.
+
+Reads the network, compute and database inventory of one target and follows
+IDs in both directions. Each edge names the field that proves it. An absent
+edge is not proof of no dependency: only catalog fields are followed.`,
+		Example: `  baliza trace -t lab-east sg-0123456789abcdef0
+  baliza trace -t lab-east db_instance/orders --depth 1`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Trace(cmd.Context(), targets, args[0], depth))
+		},
+	}
+	cmd.Flags().IntVar(&depth, "depth", 3, "hops to follow, 1-6")
+	return a.scopeFlags(cmd)
+}
+
+func (a *app) opsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "ops [SERVICE OPERATION]", Short: "List readable operations, or the fields of one",
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 0 && len(args) != 2 {
+				return errUsage
+			}
+			return nil
+		},
+		RunE: func(_ *cobra.Command, args []string) error {
+			return a.emit(engine.Operations(strings.Join(args, " ")))
+		},
+	}
+}
+
+func (a *app) targetCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "target", Aliases: []string{"profile", "context"}, Short: "Inspect configured targets", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
+	cmd.AddCommand(&cobra.Command{Use: "list", Short: "List configured targets without contacting AWS", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			cfg, err := config.Load(config.Path())
+			if err != nil {
+				return err
+			}
+			return a.emit(engine.Targets(cfg.Targets), nil)
+		}})
+	return cmd
+}
+
+func (a *app) doctorCmd() *cobra.Command {
+	live := false
+	cmd := &cobra.Command{
+		Use: "doctor", Short: "Check the config and the adapters",
+		Long: `Check the config and the adapters.
+
+By default this starts no process and contacts nothing. With --live it runs
+the AWS CLI for the selected targets and confirms account and role.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.check(); err != nil {
+				return err
+			}
+			cfg, cfgErr := config.Load(config.Path())
+			var e *engine.Engine
+			var targets []config.Target
+			if cfgErr == nil {
+				e = a.engine(cfg, "cli")
+			}
+			if live {
+				if cfgErr != nil {
+					return cfgErr
+				}
+				var err error
+				if targets, err = cfg.Select(a.targets, a.groups); err != nil {
+					return err
+				}
+			} else if len(a.targets)+len(a.groups) > 0 {
+				return errUsage
+			}
+			return a.emit(engine.Doctor(cmd.Context(), e, cfgErr, targets))
+		},
+	}
+	cmd.Flags().BoolVar(&live, "live", false, "also confirm the identity of the selected targets with AWS STS")
+	return a.scopeFlags(cmd)
+}
+
+func (a *app) policyCmd() *cobra.Command {
+	var operations []string
+	trace := false
+	cmd := &cobra.Command{
+		Use: "policy", Short: "Print the least-privilege IAM policy",
+		Long: `Print the least-privilege IAM policy for the whole catalog, for some
+operations, or for trace. With targets selected it is limited to their Regions.
+Nothing is sent to AWS.`,
+		Example: `  baliza policy -t lab-east --operation "ec2 describe-instances"
+  baliza policy --trace`,
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			var ops []*catalog.Op
+			for _, name := range operations {
+				op := catalog.Find(name)
+				if op == nil {
+					return engine.ErrOperation
+				}
+				ops = append(ops, op)
+			}
+			if trace {
+				ops = append(ops, engine.TraceOperations()...)
+			}
+			if len(ops) == 0 {
+				for i := range catalog.Ops {
+					ops = append(ops, &catalog.Ops[i])
+				}
+			}
+			var regions []string
+			if len(a.targets)+len(a.groups) > 0 {
+				cfg, err := config.Load(config.Path())
+				if err != nil {
+					return err
+				}
+				targets, err := cfg.Select(a.targets, a.groups)
+				if err != nil {
+					return err
+				}
+				for _, t := range targets {
+					regions = append(regions, t.Region)
+				}
+			}
+			data, err := catalog.Policy(ops, regions)
+			if err != nil {
+				return err
+			}
+			return a.write(data)
+		},
+	}
+	f := cmd.Flags()
+	f.StringArrayVar(&operations, "operation", nil, "operation to allow, repeatable")
+	f.BoolVar(&trace, "trace", false, "allow what trace reads")
+	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
+	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
+	return cmd
+}
+
+func (a *app) configCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "config", Short: "Manage the baliza config file", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
+	cmd.AddCommand(&cobra.Command{Use: "init", Short: "Write a starter config, never overwriting one", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			path := config.Path()
+			if err := config.Init(path); err != nil {
+				return err
+			}
+			return a.write([]byte("Wrote " + path + "\nReplace the placeholder values, then run: baliza doctor\n"))
+		}})
+	return cmd
+}
+
+func (a *app) mcpCmd() *cobra.Command {
+	return a.scopeFlags(&cobra.Command{
+		Use: "mcp", Short: "Serve the selected targets to an MCP client over stdio",
+		Long: `Serve the selected targets to an MCP client over stdio.
+
+The targets are fixed when the server starts. A client can narrow them but
+never add one. --limit, --bytes, --concurrency and --timeout are ceilings.`,
+		Example: `  baliza mcp -t lab-east --bytes 16384`,
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.check(); err != nil {
+				return err
+			}
+			cfg, err := config.Load(config.Path())
+			if err != nil {
+				return err
+			}
+			targets, err := cfg.Select(a.targets, a.groups)
+			if err != nil {
+				return err
+			}
+			return mcpserver.Serve(cmd.Context(), a.engine(cfg, "mcp"), targets, a.output, Version(), a.in, a.out)
+		},
+	})
+}

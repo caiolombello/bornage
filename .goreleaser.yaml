@@ -1,0 +1,27 @@
+version: 2
+project_name: baliza
+
+builds:
+  - main: ./cmd/baliza
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X github.com/caiolombello/baliza/internal/cli.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, THIRD_PARTY_NOTICES.txt, README.md, SECURITY.md, config.example.json, skills/baliza/SKILL.md]
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+changelog:
+  disable: true
+
+release:
+  draft: true
