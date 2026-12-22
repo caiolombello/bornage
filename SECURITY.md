@@ -39,7 +39,7 @@ Behind a corporate proxy or a custom CA the adapters may fail, because those var
 
 ## Supply chain
 
-Releases are built by a [workflow](.github/workflows/release.yml) with pinned actions, checksums, SBOMs and build attestations. No release has been published yet. [Third-party notices](THIRD_PARTY_NOTICES.txt) cover the linked modules. The AWS CLI and Steampipe are not bundled.
+Releases are built by a [workflow](.github/workflows/release.yml) with pinned actions, checksums, SBOMs and build attestations. [Third-party notices](THIRD_PARTY_NOTICES.txt) cover the linked modules. The AWS CLI and Steampipe are not bundled.
 
 ## Reporting a vulnerability
 

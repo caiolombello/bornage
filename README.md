@@ -9,7 +9,7 @@ bornage is a read-only AWS inventory CLI and MCP server, for people and for term
 
 *Bornage* is French for marking the limits of a piece of land.
 
-> **Status: pre-release.** The AWS CLI path has been run against one small live account. Steampipe SQL has only been tested against synthetic data. See [what is left before v0.1](docs/roadmap.md).
+> **Status: early.** The AWS CLI path has been run against one small live account. Steampipe SQL has only been tested against synthetic data. See [what is left before v1.0](docs/roadmap.md).
 
 ```console
 $ bornage trace -t lab-east sg-26709591c03e9cd19
@@ -34,11 +34,27 @@ scripts/offline.sh
 
 The script builds bornage and two fake adapters, then runs them with an empty environment and a temporary home. Nothing can reach AWS. Pass a command to run your own, for example `scripts/offline.sh ops`.
 
+## Install
+
+With Go 1.26:
+
+```sh
+go install github.com/caiolombello/bornage/cmd/bornage@latest
+```
+
+Or download an archive for Linux or macOS from the [releases](https://github.com/caiolombello/bornage/releases) and check where it was built:
+
+```sh
+gh attestation verify bornage_*.tar.gz --repo caiolombello/bornage
+```
+
+The macOS binaries are not notarized, so macOS may block one downloaded with a browser. `go install` avoids that.
+
 ## Set up a real account
 
 You need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and a named profile that assumes a role. IAM users and root are refused. [Steampipe](https://steampipe.io) with its [AWS plugin](https://hub.steampipe.io/plugins/turbot/aws) is only needed for SQL.
 
-1. Build and install from a checkout: `go install ./cmd/bornage`
+1. [Install bornage](#install)
 2. Create a role for bornage. `bornage policy` prints the least-privilege policy.
 3. Run `bornage config init`, then edit `~/.config/bornage/config.json`. See [config.example.json](config.example.json).
 4. Sign in with your usual command, such as `aws sso login`. bornage never signs in for you.
