@@ -1,0 +1,27 @@
+# Contributing
+
+You need Go 1.26. Python 3.10 or later is needed for the helper scripts.
+
+```sh
+go vet ./...
+go test -race ./...
+scripts/offline.sh
+```
+
+Tests run against synthetic data. Never commit real account IDs, names or output, and never point tests at AWS.
+
+## Add an operation
+
+1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text.
+2. Add a raw-shaped response to `internal/fixture/data.go`. Put `Secret` in the fields that must be dropped.
+3. Check it against upstream: `pip install botocore==1.45.7`, then `python3 scripts/check_upstream.py`.
+
+Explain in the pull request why each field is safe to show.
+
+## Change dependencies or the logo
+
+Run `scripts/notices.sh` after a dependency change and `python3 scripts/brand.py` after a logo change. CI fails if the generated files are stale.
+
+## Release
+
+Update `CHANGELOG.md`, then push a `v*` tag. The workflow creates a draft release for you to review.

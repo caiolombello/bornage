@@ -1,0 +1,46 @@
+# Security model
+
+baliza reads infrastructure metadata for people and for agents that may be manipulated. It assumes the caller can be wrong or hostile, that adapter output is untrusted, and that the operator's machine and configuration are trusted.
+
+## What you must provide
+
+- **A dedicated read-only IAM role.** This is the main control. `baliza policy` prints the actions the catalog needs, limited to your Regions. The actions support no resource-level restriction. The Steampipe plugin may need more. Review that separately.
+- **A trusted host.** baliza trusts `HOME`, `PATH`, the adapters, the AWS config with its credential helpers, and its own config file.
+- **Isolation from the agent.** An agent with a general shell can run `aws` directly or edit the config. If you rely on baliza as a boundary, give the agent the MCP server or a tool allowlist, and keep the config, the audit log and `PATH` out of its reach.
+
+## What baliza enforces
+
+| Risk | Control |
+| --- | --- |
+| Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations. Unknown operations stop before any process starts |
+| Reading the wrong account | Explicit targets only. On the AWS CLI path, STS must return the configured account and role before anything else is read |
+| Flag, shell or SQL injection | Fixed argument lists and no shell. SQL is parsed into catalog fields and typed values, then written again. No caller text is forwarded |
+| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, descriptions, database user names and tags other than `Name` are never requested as output |
+| Leaking diagnostics | Adapter stderr is held in memory to choose an error code, then discarded. Usage errors never repeat your input |
+| Injection through labels | Names outside a plain alphabet become `[withheld]` |
+| Resource exhaustion | 1000 items per read, 4 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
+| Inherited credentials or endpoints | Adapters start with a short, fixed environment. Access keys, proxies, custom config paths and endpoint overrides are not passed on |
+| Tampered scope | A config writable by group or others is refused |
+| Unrecorded use | With `audit_log` set, baliza does not run if the log cannot be opened. Entries hold scope, operation, counts and error codes. They hold no records and no filter values |
+
+The MCP server applies the same rules. It serves only the targets chosen at launch, runs one call at a time and does not reveal profile, role or connection names.
+
+## What it does not solve
+
+- **Steampipe resolves its own credentials.** For `query`, the configured role is not verified. Returned rows must match the account and Region, but a wrong connection that returns no rows looks like an empty account. Bind each connection to one profile and one Region, and avoid aggregators.
+- **Labels can still persuade.** A plain sentence in a `Name` tag passes validation. Clients must treat names as data.
+- **Time of check.** The profile could change between the identity check and the read. Do not edit profiles during a run.
+- **The audit log is a local file.** The user who runs baliza can alter it. Forward it if you need evidence.
+- **`trace` shows references, not every dependency.** It follows only the catalog's fields. Do not treat an empty result as permission to delete.
+- **Shared resources.** Subnets, VPCs, security groups and interfaces may belong to another account through resource sharing. Their `owner_id` is available but not enforced.
+- **Reports are sensitive.** Account IDs, resource IDs and names appear by design. Decide where they may go.
+
+Behind a corporate proxy or a custom CA the adapters may fail, because those variables are not forwarded.
+
+## Supply chain
+
+Releases are built by a [workflow](.github/workflows/release.yml) with pinned actions, checksums, SBOMs and build attestations. No release has been published yet. [Third-party notices](THIRD_PARTY_NOTICES.txt) cover the linked modules. The AWS CLI and Steampipe are not bundled.
+
+## Reporting a vulnerability
+
+Use a private GitHub security advisory on this repository once it is public. Reproduce with `scripts/offline.sh`. Never send real configuration, credentials or inventory.

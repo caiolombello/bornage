@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "name": "lab-east",
+      "profile": "lab",
+      "account": "111111111111",
+      "region": "us-east-1",
+      "role": "BalizaReadOnly",
+      "connection": "lab_east"
+    },
+    {
+      "name": "demo-west",
+      "profile": "demo",
+      "account": "222222222222",
+      "region": "us-west-2",
+      "role": "BalizaReadOnly",
+      "connection": "demo_west"
+    }
+  ],
+  "groups": {
+    "sandbox": ["lab-east", "demo-west"]
+  }
+}

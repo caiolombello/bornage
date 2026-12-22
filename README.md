@@ -1,5 +1,126 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-on-dark.svg">
+  <img src="assets/wordmark.svg" width="260" alt="baliza">
+</picture>
 
-# cloudops
+**Read AWS inside the limits you set.**
 
-Created in [T3 Code](https://t3.codes).
+baliza is a read-only AWS inventory CLI and MCP server, for people and for terminal agents such as Claude Code, Codex and Kiro. You name the accounts it may read. Every answer states which account and Region it covers, how much was read and what was left out.
+
+A *baliza* is the striped rod surveyors plant to mark a limit.
+
+> **Status: pre-release.** Tested against synthetic data and checked against the AWS and Steampipe definitions. It has not been run against a live AWS account yet. See [what is left before v0.1](docs/roadmap.md).
+
+```console
+$ baliza trace -t lab-east sg-26709591c03e9cd19
+▌ lab-east  111111111111  us-east-1
+DIRECTION       DEPTH   TYPE                ID                      VIA                  FROM
+references      1       security_group      sg-522a3c344bb7d9096    ingress_group_ids    sg-26709591c03e9cd19
+references      1       vpc                 vpc-2eaab44b18419b310   vpc_id               sg-26709591c03e9cd19
+references      2       security_group      sg-f03d99596b18ed119    ingress_group_ids    sg-522a3c344bb7d9096
+referenced_by   1       db_instance         orders                  security_group_ids   sg-26709591c03e9cd19
+referenced_by   1       db_instance         reporting               security_group_ids   sg-26709591c03e9cd19
+referenced_by   1       network_interface   eni-307aa08745350c86b   security_group_ids   sg-26709591c03e9cd19
+  6 returned, 6 matched, 330 observed
+```
+
+## Try it without an AWS account
+
+You need Go 1.26 on macOS or Linux.
+
+```sh
+scripts/offline.sh
+```
+
+The script builds baliza and two fake adapters, then runs them with an empty environment and a temporary home. Nothing can reach AWS. Pass a command to run your own, for example `scripts/offline.sh ops`.
+
+## Set up a real account
+
+You need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and a named profile that assumes a role. IAM users and root are refused. [Steampipe](https://steampipe.io) with its [AWS plugin](https://hub.steampipe.io/plugins/turbot/aws) is only needed for SQL.
+
+1. Build and install from a checkout: `go install ./cmd/baliza`
+2. Create a role for baliza. `baliza policy` prints the least-privilege policy.
+3. Run `baliza config init`, then edit `~/.config/baliza/config.json`. See [config.example.json](config.example.json).
+4. Sign in with your usual command, such as `aws sso login`. baliza never signs in for you.
+5. Run `baliza doctor --live -t NAME` to confirm the account and role.
+
+Each target binds one name to one account, Region and role.
+
+| Key | Meaning |
+| --- | --- |
+| `name` | What you type after `--target` |
+| `profile` | AWS CLI profile to use |
+| `account` | Expected account ID. A profile that resolves elsewhere is refused |
+| `region` | One Region. Add another target for another Region |
+| `role` | Expected role name, without its path. SSO role names include their suffix |
+| `connection` | Optional Steampipe connection name, required for `query` |
+
+Two optional top-level keys: `groups` names lists of targets for `--group`, and `audit_log` is an absolute path that receives one JSON line per run. There is no default target and no wildcard. The file must not be writable by group or others.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `baliza aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
+| `baliza query SQL` | Read through Steampipe with a small SELECT grammar |
+| `baliza trace ID` | Follow references from one resource, in both directions |
+| `baliza ops` | List operations, and the fields of one |
+| `baliza target list` | List configured targets |
+| `baliza doctor` | Check config and adapters. `--live` also checks identity |
+| `baliza policy` | Print the IAM policy for the catalog, some operations or `trace` |
+| `baliza mcp` | Serve the selected targets to an MCP client over stdio |
+| `baliza schema` | Print the JSON Schema of reports |
+| `baliza config init` | Write a starter config |
+| `baliza completion SHELL` | Print shell completion, including target names |
+
+```sh
+# Count before you list
+baliza aws -g sandbox ec2 describe-instances --count-by instance_state
+
+# Filter and choose fields
+baliza aws -t lab-east rds describe-db-instances -w publicly_accessible=true --fields engine,multi_az
+
+# SQL, rewritten with the target's connection, account and Region
+baliza query -t lab-east "select volume_id, size from aws_ebs_volume where state = 'available' limit 20"
+```
+
+## Use it from an agent
+
+Over MCP, with targets and budgets fixed by you at launch:
+
+```json
+{
+  "mcpServers": {
+    "baliza": {
+      "command": "baliza",
+      "args": ["mcp", "--target", "lab-east", "--bytes", "16384"]
+    }
+  }
+}
+```
+
+A client can narrow the targets but never add one. For agents that run shell commands, copy [skills/baliza](skills/baliza/SKILL.md) into the agent's skills directory.
+
+## Read a report
+
+The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope.
+
+- `observed`, `matched` and `returned` count rows read, rows left after filters and records shown.
+- `truncated` names the limit that cut a result: `source` (1000 items per read), `records` (`--limit`) or `bytes` (`--bytes`).
+- `partial` is true when anything failed or was cut.
+- `error` belongs to one scope and has a stable `code`, a `hint` and `retryable`. Other scopes still answer.
+- `freshness` is `live`, `may_be_cached` for Steampipe, or `local`.
+
+Exit codes: `0` success, including truncated results. `1` a scope, source or check failed, with the report on stdout. `2` usage or configuration error, with a message on stderr and nothing on stdout.
+
+Record and byte limits reduce what you receive. They do not reduce what AWS is asked for.
+
+## Learn more
+
+- [Security model](SECURITY.md)
+- [Measured output size and time](docs/benchmark.md)
+- [Roadmap and known limits](docs/roadmap.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md)
+- [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
+
+[Apache-2.0](LICENSE). Not affiliated with Amazon Web Services or Turbot.

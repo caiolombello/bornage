@@ -1,0 +1,14 @@
+/.tools/
+/bin/
+/dist/
+/config.json
+*.local.json
+.env*
+.aws/
+.steampipe/
+*.pem
+*.key
+*.jsonl
+*.out
+__pycache__/
+.DS_Store
