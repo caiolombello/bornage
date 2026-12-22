@@ -15,8 +15,8 @@ import (
 
 	"github.com/jmespath/go-jmespath"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/fixture"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/fixture"
 )
 
 func main() {
@@ -79,7 +79,7 @@ func aws(args []string) {
 	}
 	var data any
 	if operation == "sts get-caller-identity" {
-		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BalizaReadOnly/fixture"}
+		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"}
 	} else {
 		op := catalog.Find(operation)
 		paging := []string{"--max-items", "1000", "--page-size", "100"}

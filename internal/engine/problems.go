@@ -1,17 +1,17 @@
 package engine
 
-import "github.com/caiolombello/baliza/internal/report"
+import "github.com/caiolombello/bornage/internal/report"
 
 var problems = map[string]report.Problem{
 	"missing_tool":          {Hint: "install the adapter and make it available on PATH"},
 	"unsupported_tool":      {Hint: "AWS CLI v2 is required"},
 	"invalid_home":          {Hint: "HOME must be an absolute path"},
-	"session_expired":       {Hint: "sign in again for this profile outside baliza, then retry", Retryable: true},
-	"access_denied":         {Hint: "the role lacks this read action, compare it with: baliza policy"},
+	"session_expired":       {Hint: "sign in again for this profile outside bornage, then retry", Retryable: true},
+	"access_denied":         {Hint: "the role lacks this read action, compare it with: bornage policy"},
 	"throttled":             {Hint: "AWS is limiting requests, wait and use fewer targets", Retryable: true},
-	"profile_not_found":     {Hint: "the profile in the baliza config does not exist in the AWS config"},
-	"credentials_missing":   {Hint: "the profile has no usable credentials, sign in outside baliza"},
-	"credentials_rejected":  {Hint: "AWS rejected these credentials, check the profile outside baliza"},
+	"profile_not_found":     {Hint: "the profile in the bornage config does not exist in the AWS config"},
+	"credentials_missing":   {Hint: "the profile has no usable credentials, sign in outside bornage"},
+	"credentials_rejected":  {Hint: "AWS rejected these credentials, check the profile outside bornage"},
 	"network_unreachable":   {Hint: "the endpoint could not be reached, check network and Region", Retryable: true},
 	"identity_mismatch":     {Hint: "the profile resolved to another account or role, nothing was read. SSO roles are named AWSReservedSSO_NAME_SUFFIX, compare with: aws sts get-caller-identity"},
 	"scope_mismatch":        {Hint: "a row belonged to another account or Region, all rows were discarded"},
@@ -22,7 +22,7 @@ var problems = map[string]report.Problem{
 	"not_found":             {Hint: "no resource with this ID in the observed inventory"},
 	"search_incomplete":     {Hint: "the ID was not seen, but some reads failed or stopped early, so it may exist"},
 	"ambiguous_id":          {Hint: "several resource types share this name, use type/name"},
-	"config_invalid":        {Hint: "run: baliza target list"},
+	"config_invalid":        {Hint: "run: bornage target list"},
 }
 
 func problem(code string) *report.Problem {

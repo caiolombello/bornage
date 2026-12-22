@@ -1,12 +1,12 @@
-// Package catalog is the single source of truth for what baliza may read.
+// Package catalog is the single source of truth for what bornage may read.
 // Allowed operations, projected fields, response validation, SQL columns,
 // graph references and the generated IAM policy all derive from it.
 package catalog
 
 import "strings"
 
-// Field is one value baliza is willing to return. Anything a service sends
-// that has no Field here is dropped before it reaches baliza's output.
+// Field is one value bornage is willing to return. Anything a service sends
+// that has no Field here is dropped before it reaches bornage's output.
 type Field struct {
 	Name    string   // canonical name, matching the Steampipe column when one exists
 	Path    string   // JMESPath relative to one item

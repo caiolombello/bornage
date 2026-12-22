@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/caiolombello/baliza/internal/cli"
+	"github.com/caiolombello/bornage/internal/cli"
 )
 
 func main() {

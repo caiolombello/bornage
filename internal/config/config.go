@@ -30,7 +30,7 @@ type Config struct {
 
 // Diagnostics are static so config content never reaches a terminal or log.
 var (
-	ErrMissing  = errors.New("config not found, run: baliza config init")
+	ErrMissing  = errors.New("config not found, run: bornage config init")
 	ErrWritable = errors.New("config must not be writable by group or others, run: chmod 600")
 	ErrInvalid  = errors.New("config is invalid, compare it with config.example.json")
 	ErrScope    = errors.New("select 1 to 16 configured targets with --target or --group")
@@ -49,16 +49,16 @@ var (
 	connectionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 )
 
-// Path returns BALIZA_CONFIG or the per-user default.
+// Path returns BORNAGE_CONFIG or the per-user default.
 func Path() string {
-	if path := os.Getenv("BALIZA_CONFIG"); path != "" {
+	if path := os.Getenv("BORNAGE_CONFIG"); path != "" {
 		return path
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return ""
 	}
-	return filepath.Join(home, ".config", "baliza", "config.json")
+	return filepath.Join(home, ".config", "bornage", "config.json")
 }
 
 func Load(path string) (*Config, error) {
@@ -215,7 +215,7 @@ const template = `{
       "profile": "your-aws-profile",
       "account": "000000000000",
       "region": "us-east-1",
-      "role": "BalizaReadOnly"
+      "role": "BornageReadOnly"
     }
   ]
 }

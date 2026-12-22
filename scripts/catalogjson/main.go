@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/engine"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/engine"
 )
 
 func main() {

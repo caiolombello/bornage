@@ -17,7 +17,7 @@ func TestParse(t *testing.T) {
 	second := strings.NewReplacer(`"a"`, `"b"`).Replace(target)
 	for name, ok := range map[string]string{
 		"minimal": wrap(target, ""),
-		"groups":  wrap(target+","+second, `,"groups":{"all-lab":["a","b"],"version":["a"]},"audit_log":"/var/log/baliza.jsonl"`),
+		"groups":  wrap(target+","+second, `,"groups":{"all-lab":["a","b"],"version":["a"]},"audit_log":"/var/log/bornage.jsonl"`),
 		"sso":     wrap(strings.Replace(target, `"R"`, `"AWSReservedSSO_ReadOnly_0123456789abcdef"`, 1), ""),
 	} {
 		if _, err := Parse([]byte(ok)); err != nil {

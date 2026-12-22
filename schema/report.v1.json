@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:baliza:report:v1",
-  "title": "baliza report",
+  "$id": "urn:bornage:report:v1",
+  "title": "bornage report",
   "description": "Envelope of every data command. New optional properties may appear within v1. Removing or redefining one requires v2.",
   "type": "object",
   "required": ["schema", "operation", "finished_at", "freshness", "partial", "results"],
   "properties": {
-    "schema": { "const": "baliza/v1" },
+    "schema": { "const": "bornage/v1" },
     "operation": { "type": "string" },
     "finished_at": { "type": "string", "description": "UTC time the report was written. It is not the age of the data." },
     "freshness": {

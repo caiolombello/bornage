@@ -1,33 +1,33 @@
 #!/bin/sh
-# Run baliza against synthetic data. Only the fake adapters are on PATH, the
+# Run bornage against synthetic data. Only the fake adapters are on PATH, the
 # environment is empty and HOME is temporary, so nothing can reach AWS.
 #
 #   scripts/offline.sh                  run the demo
-#   scripts/offline.sh COMMAND [ARG...] run one baliza command
+#   scripts/offline.sh COMMAND [ARG...] run one bornage command
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 cd "$root"
-go build -trimpath -o bin/baliza ./cmd/baliza
+go build -trimpath -o bin/bornage ./cmd/bornage
 go build -trimpath -o bin/fixtures/aws ./fixtures/adapter
 ln -sf aws bin/fixtures/steampipe
 install -m 600 config.example.json "$home/config.json"
 
-baliza() {
-	env -i HOME="$home" PATH="$root/bin/fixtures" BALIZA_CONFIG="$home/config.json" "$root/bin/baliza" "$@"
+bornage() {
+	env -i HOME="$home" PATH="$root/bin/fixtures" BORNAGE_CONFIG="$home/config.json" "$root/bin/bornage" "$@"
 }
 show() {
-	printf '\n$ baliza'
+	printf '\n$ bornage'
 	for arg in "$@"; do
 		case $arg in *[\ \'=]*) printf ' "%s"' "$arg" ;; *) printf ' %s' "$arg" ;; esac
 	done
 	printf '\n'
-	baliza "$@" --format table
+	bornage "$@" --format table
 }
 
 if [ $# -gt 0 ]; then
-	baliza "$@"
+	bornage "$@"
 	exit
 fi
 show doctor --live -g sandbox

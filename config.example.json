@@ -6,7 +6,7 @@
       "profile": "lab",
       "account": "111111111111",
       "region": "us-east-1",
-      "role": "BalizaReadOnly",
+      "role": "BornageReadOnly",
       "connection": "lab_east"
     },
     {
@@ -14,7 +14,7 @@
       "profile": "demo",
       "account": "222222222222",
       "region": "us-west-2",
-      "role": "BalizaReadOnly",
+      "role": "BornageReadOnly",
       "connection": "demo_west"
     }
   ],

@@ -7,11 +7,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/caiolombello/baliza/internal/config"
-	"github.com/caiolombello/baliza/internal/engine"
-	"github.com/caiolombello/baliza/internal/fixture"
-	"github.com/caiolombello/baliza/internal/fixture/fixturetest"
-	"github.com/caiolombello/baliza/internal/report"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/engine"
+	"github.com/caiolombello/bornage/internal/fixture"
+	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
+	"github.com/caiolombello/bornage/internal/report"
 )
 
 func connect(t *testing.T, names ...string) *mcp.ClientSession {
@@ -62,7 +62,7 @@ func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	}
 	for _, tool := range tools.Tools {
 		schema, _ := json.Marshal(tool.InputSchema)
-		if !tool.Annotations.ReadOnlyHint || !strings.HasPrefix(tool.Name, "baliza_") || !strings.Contains(string(schema), `"additionalProperties":false`) || strings.Contains(string(schema), "demo-west") {
+		if !tool.Annotations.ReadOnlyHint || !strings.HasPrefix(tool.Name, "bornage_") || !strings.Contains(string(schema), `"additionalProperties":false`) || strings.Contains(string(schema), "demo-west") {
 			t.Error(tool.Name, string(schema))
 		}
 	}
@@ -76,35 +76,35 @@ func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 func TestCalls(t *testing.T) {
 	cs := connect(t, "lab-east", "denied")
 	for _, tc := range []struct{ tool, args, want string }{
-		{"baliza_catalog", `{}`, `"target":"lab-east"`},
-		{"baliza_catalog", `{"operation":"ec2 describe-instances"}`, `"field":"instance_state"`},
-		{"baliza_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","count_by":"instance_state"}`, `"count":89`},
-		{"baliza_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","limit":1}`, `"returned":1`},
-		{"baliza_inventory", `{"targets":["lab-east","denied"],"operation":"rds describe-db-instances"}`, `"access_denied"`},
-		{"baliza_query", `{"targets":["lab-east"],"sql":"select volume_id from aws_ebs_volume where encrypted = false limit 2"}`, `"may_be_cached"`},
-		{"baliza_trace", `{"target":"lab-east","id":"orders"}`, `"via":"security_group_ids"`},
+		{"bornage_catalog", `{}`, `"target":"lab-east"`},
+		{"bornage_catalog", `{"operation":"ec2 describe-instances"}`, `"field":"instance_state"`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","count_by":"instance_state"}`, `"count":89`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","limit":1}`, `"returned":1`},
+		{"bornage_inventory", `{"targets":["lab-east","denied"],"operation":"rds describe-db-instances"}`, `"access_denied"`},
+		{"bornage_query", `{"targets":["lab-east"],"sql":"select volume_id from aws_ebs_volume where encrypted = false limit 2"}`, `"may_be_cached"`},
+		{"bornage_trace", `{"target":"lab-east","id":"orders"}`, `"via":"security_group_ids"`},
 	} {
 		if got, failed := call(t, cs, tc.tool, tc.args); failed || !strings.Contains(got, tc.want) {
 			t.Errorf("%s %s: %v %s", tc.tool, tc.args, failed, got)
 		}
 	}
-	if got, _ := call(t, cs, "baliza_catalog", `{}`); strings.Contains(got, "BalizaReadOnly") || strings.Contains(got, "profile") {
+	if got, _ := call(t, cs, "bornage_catalog", `{}`); strings.Contains(got, "BornageReadOnly") || strings.Contains(got, "profile") {
 		t.Error("catalog exposes operator configuration")
 	}
 	for _, tc := range [][2]string{
-		{"baliza_inventory", `{"targets":["demo-west"],"operation":"ec2 describe-instances"}`}, // configured, not served
-		{"baliza_inventory", `{"targets":["lab-east","lab-east"],"operation":"ec2 describe-instances"}`},
-		{"baliza_inventory", `{"targets":[],"operation":"ec2 describe-instances"}`},
-		{"baliza_inventory", `{"operation":"ec2 describe-instances"}`},
-		{"baliza_inventory", `{"targets":["lab-east"],"operation":"ec2 terminate-instances"}`},
-		{"baliza_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","limit":51}`},
-		{"baliza_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","profile":"admin"}`},
-		{"baliza_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","fields":["user_data"]}`},
-		{"baliza_query", `{"targets":["denied"],"sql":"select * from aws_vpc"}`},
-		{"baliza_query", `{"targets":["lab-east"],"sql":"select * from aws_vpc; drop table x"}`},
-		{"baliza_trace", `{"target":"lab-east","id":"orders","depth":7}`},
-		{"baliza_trace", `{"target":"demo-west","id":"orders"}`},
-		{"baliza_shell", `{}`},
+		{"bornage_inventory", `{"targets":["demo-west"],"operation":"ec2 describe-instances"}`}, // configured, not served
+		{"bornage_inventory", `{"targets":["lab-east","lab-east"],"operation":"ec2 describe-instances"}`},
+		{"bornage_inventory", `{"targets":[],"operation":"ec2 describe-instances"}`},
+		{"bornage_inventory", `{"operation":"ec2 describe-instances"}`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 terminate-instances"}`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","limit":51}`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","profile":"admin"}`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-instances","fields":["user_data"]}`},
+		{"bornage_query", `{"targets":["denied"],"sql":"select * from aws_vpc"}`},
+		{"bornage_query", `{"targets":["lab-east"],"sql":"select * from aws_vpc; drop table x"}`},
+		{"bornage_trace", `{"target":"lab-east","id":"orders","depth":7}`},
+		{"bornage_trace", `{"target":"demo-west","id":"orders"}`},
+		{"bornage_shell", `{}`},
 	} {
 		if got, failed := call(t, cs, tc[0], tc[1]); !failed {
 			t.Errorf("%s accepted %s: %s", tc[0], tc[1], got)

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/config"
-	"github.com/caiolombello/baliza/internal/report"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/report"
 )
 
 type node struct{ kind, id string }

@@ -2,15 +2,13 @@
 
 ## Name
 
-*Baliza* is Portuguese and Spanish for a marker that shows a limit: the striped ranging rod in surveying, or the buoy at the edge of a channel. *Balizar* is to set limits. The tool does the same for AWS access.
+*Bornage* is French for fixing the limits of a piece of land with boundary markers. The tool does the same for AWS access.
 
-Say "bah-LEE-zah". Write it in lowercase, also at the start of a sentence.
-
-Rejected: *cloudops* (a category, not a name), *ambit* (taken on every registry checked), *luneta* (an existing command-line tool), *remit* (reads as payments).
+Say "bor-NAHZH". Write it in lowercase, also at the start of a sentence.
 
 ## Mark
 
-A ranging rod planted in the ground. Two of its bands leave the rod and close into the bowl of a *b*: a marker that encloses an area.
+A ranging rod, the striped pole surveyors plant to mark a point. Two of its bands leave the rod and close into the bowl of a *b*: a marker that encloses an area.
 
 | File | Use |
 | --- | --- |

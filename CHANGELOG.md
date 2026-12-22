@@ -10,4 +10,4 @@ First version, formerly the `cloudops` prototype.
 - `policy` for the least-privilege IAM policy, which also hides Lambda environment variables
 - MCP server over stdio, with targets fixed at launch
 - `doctor --live`, target groups, audit log and shell completion
-- Report envelope `baliza/v1` with a published JSON Schema
+- Report envelope `bornage/v1` with a published JSON Schema

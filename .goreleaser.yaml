@@ -1,18 +1,18 @@
 version: 2
-project_name: baliza
+project_name: bornage
 
 builds:
-  - main: ./cmd/baliza
+  - main: ./cmd/bornage
     env: [CGO_ENABLED=0]
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     flags: [-trimpath]
-    ldflags: ["-s -w -X github.com/caiolombello/baliza/internal/cli.version={{ .Version }}"]
+    ldflags: ["-s -w -X github.com/caiolombello/bornage/internal/cli.version={{ .Version }}"]
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, THIRD_PARTY_NOTICES.txt, README.md, SECURITY.md, config.example.json, skills/baliza/SKILL.md]
+    files: [LICENSE, THIRD_PARTY_NOTICES.txt, README.md, SECURITY.md, config.example.json, skills/bornage/SKILL.md]
 
 checksum:
   name_template: checksums.txt

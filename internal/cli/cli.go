@@ -13,12 +13,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/config"
-	"github.com/caiolombello/baliza/internal/engine"
-	"github.com/caiolombello/baliza/internal/mcpserver"
-	"github.com/caiolombello/baliza/internal/report"
-	"github.com/caiolombello/baliza/schema"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/engine"
+	"github.com/caiolombello/bornage/internal/mcpserver"
+	"github.com/caiolombello/bornage/internal/report"
+	"github.com/caiolombello/bornage/schema"
 )
 
 // version is set by release builds.
@@ -36,7 +36,7 @@ func Version() string {
 }
 
 var (
-	errUsage  = errors.New("invalid arguments, see: baliza --help")
+	errUsage  = errors.New("invalid arguments, see: bornage --help")
 	errOutput = errors.New("cannot write output")
 )
 
@@ -90,7 +90,7 @@ func run(ctx context.Context, args []string, a *app, stderr io.Writer) int {
 				message = known
 			}
 		}
-		fmt.Fprintln(stderr, "baliza:", message)
+		fmt.Fprintln(stderr, "bornage:", message)
 		return 2
 	}
 	if a.failed {
@@ -183,7 +183,7 @@ func (a *app) scopeFlags(cmd *cobra.Command) *cobra.Command {
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "baliza",
+		Use:   "bornage",
 		Short: "Read-only AWS inventory with explicit scope, for terminals and agents",
 		Long: `Read-only AWS inventory with explicit scope, for terminals and agents.
 
@@ -191,7 +191,7 @@ You name the accounts it may read. Every answer states which account and
 Region it covers, how much was read and what was left out.`,
 		Version: Version(), SilenceErrors: true, SilenceUsage: true,
 	}
-	root.SetVersionTemplate("baliza {{.Version}}\n")
+	root.SetVersionTemplate("bornage {{.Version}}\n")
 	root.CompletionOptions.HiddenDefaultCmd = false
 	root.SetFlagErrorFunc(func(*cobra.Command, error) error { return errUsage })
 	f := root.PersistentFlags()
@@ -204,7 +204,7 @@ Region it covers, how much was read and what was left out.`,
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
-			RunE: func(*cobra.Command, []string) error { return a.write([]byte("baliza " + Version() + "\n")) }})
+			RunE: func(*cobra.Command, []string) error { return a.write([]byte("bornage " + Version() + "\n")) }})
 	return root
 }
 
@@ -223,10 +223,10 @@ func (a *app) awsCmd() *cobra.Command {
 		Long: `Run one catalog operation through the AWS CLI.
 
 The identity behind each target is confirmed before anything is read.
-Run "baliza ops" for the operations and "baliza ops SERVICE OPERATION" for fields.`,
-		Example: `  baliza aws -t lab-east ec2 describe-instances --where instance_state=running
-  baliza aws -g sandbox ec2 describe-instances --count-by instance_type
-  baliza aws -t lab-east rds describe-db-instances --fields engine,publicly_accessible`,
+Run "bornage ops" for the operations and "bornage ops SERVICE OPERATION" for fields.`,
+		Example: `  bornage aws -t lab-east ec2 describe-instances --where instance_state=running
+  bornage aws -g sandbox ec2 describe-instances --count-by instance_type
+  bornage aws -t lab-east rds describe-db-instances --fields engine,publicly_accessible`,
 		Args: cobra.ExactArgs(2),
 		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) (out []string, _ cobra.ShellCompDirective) {
 			for i := range catalog.Ops {
@@ -264,8 +264,8 @@ func (a *app) queryCmd() *cobra.Command {
   SELECT columns FROM table [WHERE column = literal [AND ...]] [LIMIT n]
 
 The statement is parsed and rewritten with the target's connection, account
-and Region. Tables and columns come from "baliza ops".`,
-		Example: `  baliza query -t lab-east "select volume_id, size from aws_ebs_volume where encrypted = false"`,
+and Region. Tables and columns come from "bornage ops".`,
+		Example: `  bornage query -t lab-east "select volume_id, size from aws_ebs_volume where encrypted = false"`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, targets, err := a.scoped()
@@ -287,8 +287,8 @@ func (a *app) traceCmd() *cobra.Command {
 Reads the network, compute and database inventory of one target and follows
 IDs in both directions. Each edge names the field that proves it. An absent
 edge is not proof of no dependency: only catalog fields are followed.`,
-		Example: `  baliza trace -t lab-east sg-0123456789abcdef0
-  baliza trace -t lab-east db_instance/orders --depth 1`,
+		Example: `  bornage trace -t lab-east sg-0123456789abcdef0
+  bornage trace -t lab-east db_instance/orders --depth 1`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, targets, err := a.scoped()
@@ -377,8 +377,8 @@ func (a *app) policyCmd() *cobra.Command {
 operations, or for trace. With targets selected it is limited to their Regions.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
-		Example: `  baliza policy -t lab-east --operation "ec2 describe-instances"
-  baliza policy --trace`,
+		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
+  bornage policy --trace`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			var ops []*catalog.Op
@@ -427,7 +427,7 @@ Nothing is sent to AWS.`,
 }
 
 func (a *app) configCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "config", Short: "Manage the baliza config file", Args: cobra.NoArgs,
+	cmd := &cobra.Command{Use: "config", Short: "Manage the bornage config file", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
 	cmd.AddCommand(&cobra.Command{Use: "init", Short: "Write a starter config, never overwriting one", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
@@ -435,7 +435,7 @@ func (a *app) configCmd() *cobra.Command {
 			if err := config.Init(path); err != nil {
 				return err
 			}
-			return a.write([]byte("Wrote " + path + "\nReplace the placeholder values, then run: baliza doctor\n"))
+			return a.write([]byte("Wrote " + path + "\nReplace the placeholder values, then run: bornage doctor\n"))
 		}})
 	return cmd
 }
@@ -447,7 +447,7 @@ func (a *app) mcpCmd() *cobra.Command {
 
 The targets are fixed when the server starts. A client can narrow them but
 never add one. --limit, --bytes, --concurrency and --timeout are ceilings.`,
-		Example: `  baliza mcp -t lab-east --bytes 16384`,
+		Example: `  bornage mcp -t lab-east --bytes 16384`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.check(); err != nil {

@@ -4,9 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 out=THIRD_PARTY_NOTICES.txt
 {
-	echo "baliza includes the following third-party Go modules."
+	echo "bornage includes the following third-party Go modules."
 	for os in linux darwin; do
-		GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/baliza
+		GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/bornage
 	done | sort -u | while read -r path version dir; do
 		printf '\n================================================================\n%s %s\n================================================================\n\n' "$path" "$version"
 		found=
