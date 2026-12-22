@@ -20,8 +20,5 @@ checksum:
 sboms:
   - artifacts: archive
 
-changelog:
-  disable: true
-
 release:
   draft: true

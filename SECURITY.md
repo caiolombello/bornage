@@ -4,7 +4,7 @@ baliza reads infrastructure metadata for people and for agents that may be manip
 
 ## What you must provide
 
-- **A dedicated read-only IAM role.** This is the main control. `baliza policy` prints the actions the catalog needs, limited to your Regions. The actions support no resource-level restriction. The Steampipe plugin may need more. Review that separately.
+- **A dedicated read-only IAM role.** This is the main control. `baliza policy` prints the actions the catalog needs, limited to your Regions. The actions support no resource-level restriction. It also denies `kms:Decrypt`, because Lambda otherwise returns decrypted environment variables to anyone who may list functions. The Steampipe plugin may need more. Review that separately.
 - **A trusted host.** baliza trusts `HOME`, `PATH`, the adapters, the AWS config with its credential helpers, and its own config file.
 - **Isolation from the agent.** An agent with a general shell can run `aws` directly or edit the config. If you rely on baliza as a boundary, give the agent the MCP server or a tool allowlist, and keep the config, the audit log and `PATH` out of its reach.
 
@@ -15,7 +15,7 @@ baliza reads infrastructure metadata for people and for agents that may be manip
 | Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations. Unknown operations stop before any process starts |
 | Reading the wrong account | Explicit targets only. On the AWS CLI path, STS must return the configured account and role before anything else is read |
 | Flag, shell or SQL injection | Fixed argument lists and no shell. SQL is parsed into catalog fields and typed values, then written again. No caller text is forwarded |
-| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, descriptions, database user names and tags other than `Name` are never requested as output |
+| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before baliza reads them |
 | Leaking diagnostics | Adapter stderr is held in memory to choose an error code, then discarded. Usage errors never repeat your input |
 | Injection through labels | Names outside a plain alphabet become `[withheld]` |
 | Resource exhaustion | 1000 items per read, 4 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
