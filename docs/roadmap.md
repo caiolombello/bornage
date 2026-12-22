@@ -1,17 +1,16 @@
 # Roadmap
 
-## Before v0.1
+## Before v1.0
 
 1. **Finish the live validation.** On 2026-12-22 all eleven operations, `trace` and the MCP server ran against one small account with AWS CLI 2.36.14. The operations were compared with the raw AWS responses in two Regions and matched, and an expired SSO session, a wrong role and a wrong account were refused. A role with only the policy from `bornage policy` could run every operation and `trace`, was refused in another Region and could not read Lambda environment variables. Still open:
    - Instances, volumes, load balancers, Auto Scaling groups and databases. The account had none, so only their empty answers were seen.
    - Steampipe, throttling and accounts with more than 1000 items.
-2. **Run the release workflow.** It has only been tried locally, without SBOMs, attestations or publishing.
-3. **Freeze the v1 envelope** once the live validation is complete.
+2. **Freeze the v1 envelope** once the live validation is complete.
 
 ## Next
 
 - S3, ECS and EKS. They need a second call per item or are not regional, which the catalog cannot express yet.
-- A Homebrew cask, after the first release.
+- A Homebrew cask.
 - Saved snapshots and `diff` between two runs, with expiry and encryption decided first.
 - One credential session per run through the AWS SDK. See [ADR 0001](adr/0001-use-cli-adapters.md).
 - Evaluate Powerpipe controls as an input, and the AWS Agent Toolkit as a neighbour.
