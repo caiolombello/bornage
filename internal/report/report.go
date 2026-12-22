@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const Schema = "baliza/v1"
+const Schema = "bornage/v1"
 
 // Cell keeps field order stable, which a Go map would not.
 type Cell struct {

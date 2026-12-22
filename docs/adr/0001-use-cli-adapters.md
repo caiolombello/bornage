@@ -5,7 +5,7 @@
 
 ## Context
 
-Operators already have AWS profiles, SSO sessions and sometimes Steampipe. baliza should use them without collecting credentials, running a service or storing inventory.
+Operators already have AWS profiles, SSO sessions and sometimes Steampipe. bornage should use them without collecting credentials, running a service or storing inventory.
 
 ## Options
 
@@ -17,7 +17,7 @@ Operators already have AWS profiles, SSO sessions and sometimes Steampipe. baliz
 
 ## Decision
 
-Run the installed CLIs with fixed argument lists and a minimal environment. The AWS CLI applies a JMESPath projection, so dropped fields never reach baliza. It also handles retries, with three attempts in total. baliza adds no retry loop of its own.
+Run the installed CLIs with fixed argument lists and a minimal environment. The AWS CLI applies a JMESPath projection, so dropped fields never reach bornage. It also handles retries, with three attempts in total. bornage adds no retry loop of its own.
 
 ## Consequences
 

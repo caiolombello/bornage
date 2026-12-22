@@ -12,9 +12,9 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/caiolombello/baliza/internal/engine"
-	"github.com/caiolombello/baliza/internal/fixture/fixturetest"
-	"github.com/caiolombello/baliza/schema"
+	"github.com/caiolombello/bornage/internal/engine"
+	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
+	"github.com/caiolombello/bornage/schema"
 )
 
 // invoke also enforces the output contract shared by every command: nothing
@@ -103,10 +103,10 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 func TestLocalCommands(t *testing.T) {
 	path := fixturetest.Install(t)
 	for want, args := range map[string][]string{
-		"baliza ":                 {"version"},
+		"bornage ":                {"version"},
 		"Read-only AWS inventory": {"--help"},
 		"--count-by":              {"help", "aws"},
-		"urn:baliza:report:v1":    {"schema"},
+		"urn:bornage:report:v1":   {"schema"},
 		"us-west-2":               {"policy", "-g", "sandbox"},
 		"rds:DescribeDBInstances": {"policy", "--trace"},
 		"bash completion":         {"completion", "bash"},
@@ -117,11 +117,11 @@ func TestLocalCommands(t *testing.T) {
 			t.Errorf("%v: exit %d %s", args, code, errs.String())
 		}
 	}
-	t.Setenv("BALIZA_CONFIG", filepath.Join(t.TempDir(), "sub", "config.json"))
+	t.Setenv("BORNAGE_CONFIG", filepath.Join(t.TempDir(), "sub", "config.json"))
 	invoke(t, nil, 2, "target", "list")
 	invoke(t, nil, 0, "config", "init")
 	invoke(t, nil, 0, "target", "list")
-	t.Setenv("BALIZA_CONFIG", path)
+	t.Setenv("BORNAGE_CONFIG", path)
 	if err := os.Chmod(path, 0o666); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func (broken) Write([]byte) (int, error) { return 0, errors.New("DO_NOT_PRINT") 
 func TestWriteFailureIsAnError(t *testing.T) {
 	fixturetest.Install(t)
 	var errs bytes.Buffer
-	if code := run(t.Context(), []string{"ops"}, &app{out: broken{}}, &errs); code != 2 || errs.String() != "baliza: cannot write output\n" {
+	if code := run(t.Context(), []string{"ops"}, &app{out: broken{}}, &errs); code != 2 || errs.String() != "bornage: cannot write output\n" {
 		t.Fatal(code, errs.String())
 	}
 }

@@ -1,6 +1,6 @@
 // Package fixture holds a synthetic AWS estate. Every account, name and ID is
 // invented. Values are shaped like raw AWS CLI responses, including fields
-// that baliza must drop.
+// that bornage must drop.
 package fixture
 
 import (

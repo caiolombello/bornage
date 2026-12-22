@@ -1,4 +1,4 @@
-baliza includes the following third-party Go modules.
+bornage includes the following third-party Go modules.
 
 ================================================================
 github.com/google/jsonschema-go v0.4.3

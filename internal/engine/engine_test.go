@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/config"
-	"github.com/caiolombello/baliza/internal/fixture"
-	"github.com/caiolombello/baliza/internal/fixture/fixturetest"
-	"github.com/caiolombello/baliza/internal/report"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/fixture"
+	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
+	"github.com/caiolombello/bornage/internal/report"
 )
 
-const caller = `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/BalizaReadOnly/x"}`
+const caller = `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/BornageReadOnly/x"}`
 
 func setup(t *testing.T, run Runner) *Engine {
 	t.Helper()
@@ -156,9 +156,9 @@ func TestFailuresStayInTheirScope(t *testing.T) {
 func TestIdentityIsCheckedBeforeReading(t *testing.T) {
 	for _, reply := range []string{
 		strings.ReplaceAll(caller, "111111111111", "333333333333"),
-		strings.Replace(caller, "BalizaReadOnly", "Other", 1),
+		strings.Replace(caller, "BornageReadOnly", "Other", 1),
 		strings.Replace(caller, "111111111111", "333333333333", 1), // Account and Arn disagree
-		strings.Replace(caller, "assumed-role/BalizaReadOnly/x", "user/BalizaReadOnly", 1),
+		strings.Replace(caller, "assumed-role/BornageReadOnly/x", "user/BornageReadOnly", 1),
 		`{"Account":"111111111111","Arn":"arn:aws:iam::111111111111:root"}`, `{}`, `null`,
 	} {
 		e := setup(t, func(_ context.Context, _ string, a ...string) ([]byte, string) {

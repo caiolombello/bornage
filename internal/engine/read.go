@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/config"
-	"github.com/caiolombello/baliza/internal/report"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/report"
 )
 
 // sourceLimit caps items per read. One more would signal truncation.
@@ -65,7 +65,7 @@ func (e *Engine) attest(ctx context.Context, t config.Target) string {
 }
 
 // Projection returns the fixed JMESPath for an operation. The AWS CLI applies
-// it before writing, so dropped fields never reach baliza.
+// it before writing, so dropped fields never reach bornage.
 func Projection(op *catalog.Op, fields []*catalog.Field) string {
 	var parts []string
 	if op.Owner != "" && op.Group == "" {

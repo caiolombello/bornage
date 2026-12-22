@@ -16,16 +16,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/caiolombello/baliza/internal/catalog"
-	"github.com/caiolombello/baliza/internal/config"
-	"github.com/caiolombello/baliza/internal/report"
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/report"
 )
 
 // Every error the engine returns is static. None echoes caller input.
 var (
 	ErrLimits    = errors.New("invalid execution limits: concurrency 1-8, timeout up to 5m")
-	ErrOperation = errors.New("operation denied, run: baliza ops")
-	ErrFields    = errors.New("unknown or repeated field, run: baliza ops with the operation name")
+	ErrOperation = errors.New("operation denied, run: bornage ops")
+	ErrFields    = errors.New("unknown or repeated field, run: bornage ops with the operation name")
 	ErrFilter    = errors.New("invalid filter, use field=value with a field and value the operation supports")
 	ErrSQL       = errors.New("unsupported SQL, only: SELECT columns FROM table [WHERE column = literal [AND ...]] [LIMIT n]")
 	ErrTable     = errors.New("target has no Steampipe connection configured")

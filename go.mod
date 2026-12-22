@@ -1,4 +1,4 @@
-module github.com/caiolombello/baliza
+module github.com/caiolombello/bornage
 
 go 1.26.0
 

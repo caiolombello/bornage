@@ -14,7 +14,7 @@ import tempfile
 from time import perf_counter_ns
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = str(ROOT / "bin/baliza")
+CLI = str(ROOT / "bin/bornage")
 AWS = str(ROOT / "bin/fixtures/aws")
 BASE = ["--profile", "lab", "--region", "us-east-1", "--output", "json", "--no-cli-pager"]
 PAGE = ["--max-items", "1000", "--page-size", "100"]
@@ -24,15 +24,16 @@ RUNS = 20
 
 
 def raw(service, command, *extra):
-    return [AWS, *BASE, service, command, *extra, *PAGE]
+    page = PAGE[:2] if service == "elbv2" else PAGE  # see NativePageSize in the catalog
+    return [AWS, *BASE, service, command, *extra, *page]
 
 
 CASES = {
     "List 100 instances": [
         ("AWS CLI, full JSON", [raw("ec2", "describe-instances")]),
         ("AWS CLI, hand-written --query", [raw("ec2", "describe-instances") + ["--query", QUERY]]),
-        ("baliza aws", [[CLI, "aws", *TARGET]]),
-        ("baliza aws --count-by", [[CLI, "aws", *TARGET, "--count-by", "instance_state"]]),
+        ("bornage aws", [[CLI, "aws", *TARGET]]),
+        ("bornage aws --count-by", [[CLI, "aws", *TARGET, "--count-by", "instance_state"]]),
     ],
     "What uses one security group": [
         ("AWS CLI, full JSON of the 10 lists", [raw(*c) for c in (
@@ -40,7 +41,7 @@ CASES = {
             ("ec2", "describe-network-interfaces"), ("ec2", "describe-subnets"), ("ec2", "describe-vpcs"),
             ("elbv2", "describe-load-balancers"), ("autoscaling", "describe-auto-scaling-groups"),
             ("rds", "describe-db-instances"), ("lambda", "list-functions"))]),
-        ("baliza trace", [[CLI, "trace", "-t", "lab-east", "sg-26709591c03e9cd19"]]),
+        ("bornage trace", [[CLI, "trace", "-t", "lab-east", "sg-26709591c03e9cd19"]]),
     ],
 }
 
@@ -54,7 +55,7 @@ def measure(commands, env):
 def check(results):
     """The compact answers must hold the same facts as the raw one."""
     rows = [i for r in json.loads(results["AWS CLI, full JSON"][0])["Reservations"] for i in r["Instances"]]
-    compact = json.loads(results["baliza aws"][0])
+    compact = json.loads(results["bornage aws"][0])
     expected = sorted((i["InstanceId"], i["State"]["Name"], i["InstanceType"]) for i in rows)
     got = [(r["instance_id"], r["instance_state"], r["instance_type"]) for r in compact["results"][0]["records"]]
     if compact["partial"] or got != expected:
@@ -66,7 +67,7 @@ def main():
         config = Path(home, "config.json")
         shutil.copy(ROOT / "config.example.json", config)
         config.chmod(0o600)
-        env = {"HOME": home, "PATH": str(ROOT / "bin/fixtures"), "BALIZA_CONFIG": str(config)}
+        env = {"HOME": home, "PATH": str(ROOT / "bin/fixtures"), "BORNAGE_CONFIG": str(config)}
         print(f"{platform.system()} {platform.machine()}, {os.cpu_count()} CPUs, median of {RUNS} runs")
         for title, cases in CASES.items():
             times = {name: [] for name, _ in cases}

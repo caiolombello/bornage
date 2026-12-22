@@ -10,7 +10,7 @@ import (
 // Region condition is the narrowest restriction available.
 //
 // Lambda decrypts environment variables for anyone who may list functions,
-// unless the caller is denied kms:Decrypt. baliza drops them, but the role
+// unless the caller is denied kms:Decrypt. bornage drops them, but the role
 // should not be able to read them by other means either.
 func Policy(ops []*Op, regions []string) ([]byte, error) {
 	actions := make([]string, 0, len(ops))
@@ -25,14 +25,14 @@ func Policy(ops []*Op, regions []string) ([]byte, error) {
 		Resource  string         `json:"Resource"`
 		Condition map[string]any `json:"Condition,omitempty"`
 	}
-	s := statement{Sid: "BalizaReadInventory", Effect: "Allow", Action: slices.Compact(actions), Resource: "*"}
+	s := statement{Sid: "BornageReadInventory", Effect: "Allow", Action: slices.Compact(actions), Resource: "*"}
 	if len(regions) > 0 {
 		slices.Sort(regions)
 		s.Condition = map[string]any{"StringEquals": map[string]any{"aws:RequestedRegion": slices.Compact(regions)}}
 	}
 	statements := []statement{s}
 	if slices.ContainsFunc(ops, func(op *Op) bool { return op.Service == "lambda" }) {
-		statements = append(statements, statement{Sid: "BalizaHideLambdaVariables", Effect: "Deny", Action: []string{"kms:Decrypt"}, Resource: "*"})
+		statements = append(statements, statement{Sid: "BornageHideLambdaVariables", Effect: "Deny", Action: []string{"kms:Decrypt"}, Resource: "*"})
 	}
 	data, err := json.MarshalIndent(struct {
 		Version   string      `json:"Version"`

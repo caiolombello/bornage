@@ -10,23 +10,23 @@ import (
 )
 
 const Config = `{"version":1,"targets":[
-{"name":"lab-east","profile":"lab","account":"111111111111","region":"us-east-1","role":"BalizaReadOnly","connection":"lab_east"},
-{"name":"demo-west","profile":"demo","account":"222222222222","region":"us-west-2","role":"BalizaReadOnly","connection":"demo_west"},
-{"name":"expired","profile":"expired","account":"333333333333","region":"us-east-1","role":"BalizaReadOnly"},
-{"name":"denied","profile":"denied","account":"444444444444","region":"us-east-1","role":"BalizaReadOnly"},
+{"name":"lab-east","profile":"lab","account":"111111111111","region":"us-east-1","role":"BornageReadOnly","connection":"lab_east"},
+{"name":"demo-west","profile":"demo","account":"222222222222","region":"us-west-2","role":"BornageReadOnly","connection":"demo_west"},
+{"name":"expired","profile":"expired","account":"333333333333","region":"us-east-1","role":"BornageReadOnly"},
+{"name":"denied","profile":"denied","account":"444444444444","region":"us-east-1","role":"BornageReadOnly"},
 {"name":"wrong-role","profile":"lab","account":"111111111111","region":"us-east-1","role":"Administrator"},
-{"name":"wrong-account","profile":"lab","account":"999999999999","region":"us-east-1","role":"BalizaReadOnly"},
-{"name":"unknown-profile","profile":"nope","account":"111111111111","region":"us-east-1","role":"BalizaReadOnly"}],
+{"name":"wrong-account","profile":"lab","account":"999999999999","region":"us-east-1","role":"BornageReadOnly"},
+{"name":"unknown-profile","profile":"nope","account":"111111111111","region":"us-east-1","role":"BornageReadOnly"}],
 "groups":{"sandbox":["lab-east","demo-west"]}}`
 
 var build = sync.OnceValues(func() ([]byte, error) {
-	dir, err := os.MkdirTemp("", "baliza-fixture")
+	dir, err := os.MkdirTemp("", "bornage-fixture")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
 	out := filepath.Join(dir, "aws")
-	if msg, err := exec.Command("go", "build", "-o", out, "github.com/caiolombello/baliza/fixtures/adapter").CombinedOutput(); err != nil {
+	if msg, err := exec.Command("go", "build", "-o", out, "github.com/caiolombello/bornage/fixtures/adapter").CombinedOutput(); err != nil {
 		return msg, err
 	}
 	return os.ReadFile(out)
@@ -52,7 +52,7 @@ func Install(t *testing.T) string {
 	}
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", dir)
-	t.Setenv("BALIZA_CONFIG", path)
+	t.Setenv("BORNAGE_CONFIG", path)
 	// The fake adapters refuse to run if any of these reach them.
 	t.Setenv("AWS_PROFILE", "DO_NOT_PRINT")
 	t.Setenv("AWS_ENDPOINT_URL", "https://DO_NOT_PRINT.invalid")
