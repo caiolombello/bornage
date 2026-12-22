@@ -9,7 +9,7 @@ baliza is a read-only AWS inventory CLI and MCP server, for people and for termi
 
 A *baliza* is the striped rod surveyors plant to mark a limit.
 
-> **Status: pre-release.** Tested against synthetic data and checked against the AWS and Steampipe definitions. It has not been run against a live AWS account yet. See [what is left before v0.1](docs/roadmap.md).
+> **Status: pre-release.** The AWS CLI path has been run against one small live account. Steampipe SQL has only been tested against synthetic data. See [what is left before v0.1](docs/roadmap.md).
 
 ```console
 $ baliza trace -t lab-east sg-26709591c03e9cd19
@@ -52,7 +52,7 @@ Each target binds one name to one account, Region and role.
 | `profile` | AWS CLI profile to use |
 | `account` | Expected account ID. A profile that resolves elsewhere is refused |
 | `region` | One Region. Add another target for another Region |
-| `role` | Expected role name, without its path. SSO role names include their suffix |
+| `role` | Expected role name, without its path. For SSO use the full `AWSReservedSSO_NAME_SUFFIX`, as shown by `aws sts get-caller-identity` |
 | `connection` | Optional Steampipe connection name, required for `query` |
 
 Two optional top-level keys: `groups` names lists of targets for `--group`, and `audit_log` is an absolute path that receives one JSON line per run. There is no default target and no wildcard. The file must not be writable by group or others.

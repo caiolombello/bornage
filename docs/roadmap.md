@@ -2,10 +2,13 @@
 
 ## Before v0.1
 
-1. **Run against a real sandbox account.** Nothing here has touched AWS. Cover SSO expiry, account and role mismatch, throttling, pagination past 1000 items and an empty account. Record the AWS CLI and Steampipe versions used.
+1. **Finish the live validation.** On 2026-12-22 all eleven operations, `trace` and the MCP server ran against one small account with AWS CLI 2.36.14. The operations were compared with the raw AWS responses in two Regions and matched, and an expired SSO session, a wrong role and a wrong account were refused. Still open:
+   - Instances, volumes, load balancers, Auto Scaling groups and databases. The account had none, so only their empty answers were seen.
+   - The policy from `baliza policy`. The run used a broader role.
+   - Steampipe, throttling and accounts with more than 1000 items.
 2. **Clear the name.** No conflicting tool was found on 2026-12-22 in Homebrew, npm, PyPI, crates.io or GitHub search. No trademark search has been done. Check INPI, USPTO and EUIPO first.
-3. **Publish the repository.** Enable private vulnerability reporting and create a `release` environment with a required reviewer. Run CI on macOS, which has only been cross-compiled so far.
-4. **Freeze the v1 envelope** once the sandbox run confirms it.
+3. **Publish the repository.** Enable private vulnerability reporting and create a `release` environment with a required reviewer.
+4. **Freeze the v1 envelope** once the live validation is complete.
 
 ## Next
 

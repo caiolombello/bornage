@@ -27,9 +27,12 @@ type Op struct {
 	Group   string   // optional parent list when ownership sits on the parent
 	Owner   string   // JMESPath of an account ID or ARN that must match the target
 	Extra   []string // fixed additional arguments
-	Table   string   // Steampipe table, empty when not available through SQL
-	Action  string   // IAM action required
-	Fields  []Field  // Fields[0] is the item key
+	// NativePageSize marks an API parameter called PageSize. The AWS CLI then
+	// takes --page-size as manual paging, which rules out --max-items.
+	NativePageSize bool
+	Table          string  // Steampipe table, empty when not available through SQL
+	Action         string  // IAM action required
+	Fields         []Field // Fields[0] is the item key
 }
 
 func (o *Op) Name() string { return o.Service + " " + o.Command }
@@ -200,7 +203,7 @@ var Ops = []Op{
 	{
 		// Steampipe splits load balancers across tables, so SQL is not offered.
 		Service: "elbv2", Command: "describe-load-balancers", Node: "load_balancer", Items: "LoadBalancers",
-		Owner: "LoadBalancerArn", Action: "elasticloadbalancing:DescribeLoadBalancers",
+		Owner: "LoadBalancerArn", Action: "elasticloadbalancing:DescribeLoadBalancers", NativePageSize: true,
 		Fields: []Field{
 			{Name: "name", Path: "LoadBalancerName", Kind: Slug, Default: true},
 			{Name: "type", Path: "Type", Kind: Slug, Default: true},

@@ -13,7 +13,7 @@ var problems = map[string]report.Problem{
 	"credentials_missing":   {Hint: "the profile has no usable credentials, sign in outside baliza"},
 	"credentials_rejected":  {Hint: "AWS rejected these credentials, check the profile outside baliza"},
 	"network_unreachable":   {Hint: "the endpoint could not be reached, check network and Region", Retryable: true},
-	"identity_mismatch":     {Hint: "the profile resolved to another account or role, nothing was read"},
+	"identity_mismatch":     {Hint: "the profile resolved to another account or role, nothing was read. SSO roles are named AWSReservedSSO_NAME_SUFFIX, compare with: aws sts get-caller-identity"},
 	"scope_mismatch":        {Hint: "a row belonged to another account or Region, all rows were discarded"},
 	"invalid_response":      {Hint: "the adapter returned an unexpected shape, all rows were discarded"},
 	"adapter_output_limit":  {Hint: "the adapter returned more than 4 MiB"},

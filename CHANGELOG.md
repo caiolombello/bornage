@@ -12,3 +12,4 @@ First version, formerly the `cloudops` prototype.
 - `doctor --live`, target groups, audit log and shell completion
 - Report envelope `baliza/v1` with a published JSON Schema
 - Fixed: `query` rejected the output of current Steampipe releases
+- Fixed: `elbv2 describe-load-balancers` was refused by the AWS CLI

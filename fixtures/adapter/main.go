@@ -82,7 +82,16 @@ func aws(args []string) {
 		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BalizaReadOnly/fixture"}
 	} else {
 		op := catalog.Find(operation)
-		if op == nil || !slices.Equal(flags, append(slices.Clone(op.Extra), "--max-items", "1000", "--page-size", "100")) {
+		paging := []string{"--max-items", "1000", "--page-size", "100"}
+		if operation == "elbv2 describe-load-balancers" {
+			// The real CLI takes --page-size here for the native PageSize
+			// parameter, turns pagination off and then refuses --max-items.
+			if slices.Contains(flags, "--page-size") {
+				fail(252, "Cannot specify --no-paginate along with pagination arguments: --max-items")
+			}
+			paging = paging[:2]
+		}
+		if op == nil || !slices.Equal(flags, append(slices.Clone(op.Extra), paging...)) {
 			fail(252, "unexpected operation")
 		}
 		if args[1] == "denied" && op.Service == "rds" {
