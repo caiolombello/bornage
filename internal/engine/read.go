@@ -83,7 +83,11 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 
 func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report.Record, bool, string) {
 	args := append([]string{r.op.Service, r.op.Command}, r.op.Extra...)
-	args = append(args, "--max-items", "1000", "--page-size", "100", "--query", Projection(r.op, r.fields))
+	args = append(args, "--max-items", "1000")
+	if !r.op.NativePageSize {
+		args = append(args, "--page-size", "100")
+	}
+	args = append(args, "--query", Projection(r.op, r.fields))
 	data, code := e.aws(ctx, t, args...)
 	if code != "" {
 		return nil, false, code

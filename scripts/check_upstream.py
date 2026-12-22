@@ -59,6 +59,8 @@ def main():
         result = pages and pages["result_key"]
         if not pages or "limit_key" not in pages or (op["Group"] or op["Items"]) not in ([result] if isinstance(result, str) else result):
             errors.append(f"{label}: --max-items or --page-size does not apply to the projected list")
+        if op["NativePageSize"] != bool(pages and pages.get("limit_key") == "PageSize"):
+            errors.append(f"{label}: NativePageSize does not match the API, the AWS CLI would refuse the read")
         rows = jmespath.search(op["Projection"], sample(operation.output_shape))["rows"]
         row = rows[0]["_items"][0] if op["Group"] else rows[0]
         if op["Owner"] and not rows[0]["_owner"]:
