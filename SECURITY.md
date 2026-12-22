@@ -43,4 +43,4 @@ Releases are built by a [workflow](.github/workflows/release.yml) with pinned ac
 
 ## Reporting a vulnerability
 
-Use a private GitHub security advisory on this repository once it is public. Reproduce with `scripts/offline.sh`. Never send real configuration, credentials or inventory.
+[Report it privately](https://github.com/caiolombello/bornage/security/advisories/new) on GitHub. Reproduce with `scripts/offline.sh`. Never send real configuration, credentials or inventory.
