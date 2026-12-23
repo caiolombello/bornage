@@ -72,9 +72,9 @@ func TestBreaksFindsIncompatibleChanges(t *testing.T) {
 	for now, want := range map[string]int{
 		old: 0,
 		`{"required":["a","b"],"properties":{"a":{"type":"string","description":"y"},"title":{"enum":["one"]},"b":{"type":"integer"}},"$defs":{"d":{"type":"object"},"e":{}}}`: 0,
-		`{"required":[],"properties":{"a":{"type":"string"},"title":{"enum":["one"]}},"$defs":{"d":{"type":"object"}}}`:                                                         1,
-		`{"required":["a"],"properties":{"a":{"type":"integer"},"title":{"enum":["one","two"]}},"$defs":{"d":{"type":"object"}}}`:                                               2,
-		`{"required":["a"],"properties":{"a":{"type":"string","maxLength":3}},"$defs":{}}`:                                                                                      3,
+		`{"required":[],"properties":{"a":{"type":"string"},"title":{"enum":["one"]}},"$defs":{"d":{"type":"object"}}}`:                                                        1,
+		`{"required":["a"],"properties":{"a":{"type":"integer"},"title":{"enum":["one","two"]}},"$defs":{"d":{"type":"object"}}}`:                                              2,
+		`{"required":["a"],"properties":{"a":{"type":"string","maxLength":3}},"$defs":{}}`:                                                                                     3,
 	} {
 		if got := breaks("", load(t, []byte(old)), load(t, []byte(now))); len(got) != want {
 			t.Errorf("%s: %v", now, got)
