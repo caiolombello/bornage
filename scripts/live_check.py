@@ -15,7 +15,8 @@ import jmespath
 
 BORNAGE = os.environ.get("BORNAGE", "bornage")
 ELB = re.compile(r".*:(?:loadbalancer/[a-z]+|targetgroup)/([^/]+)/")
-KINDS = {"Time": 5, "ELBName": 11}  # catalog.Kind
+ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup)/([^/]+(?:/[^/]+)?)(?:/[0-9a-f-]+)?")
+KINDS = {"Time": 5, "ELBName": 11, "ARNName": 12}  # catalog.Kind
 
 
 def run(*args):
@@ -34,7 +35,24 @@ def normal(field, value):
         return datetime.fromisoformat(value).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if field["Kind"] == KINDS["ELBName"]:
         return ELB.match(value)[1]
+    if field["Kind"] == KINDS["ARNName"]:
+        return ARN_NAME.fullmatch(value)[1]
     return value
+
+
+def read(target, op):
+    """The raw items of an operation, one call at a time and without any cap."""
+    base = ["aws", "--profile", target["profile"], "--region", target["region"], "--output", "json", "--no-cli-pager", op["Service"]]
+    calls = [[]]
+    for step in op["Steps"] or []:
+        found = [(c, jmespath.search(step["Items"], run(*base, step["Command"], *c)) or []) for c in calls]
+        size = step["Batch"] or 1
+        calls = [[*c, step["Flag"], *ids[i:i + size]] for c, ids in found for i in range(0, len(ids), size)]
+    extra = [a.replace("{region}", target["region"]) for a in op["Extra"] or []]
+    for call in calls:
+        raw = run(*base, op["Command"], *call, *extra)
+        for group in raw[op["Group"]] if op["Group"] else [raw]:
+            yield from jmespath.search(op["Items"], group) or []
 
 
 def main():
@@ -47,11 +65,10 @@ def main():
     failed = False
     for op in catalog:
         command = [op["Service"], op["Command"]]
-        raw = run("aws", "--profile", target["profile"], "--region", target["region"], "--output", "json", "--no-cli-pager", *command, *(op["Extra"] or []))
-        items = [i for g in raw[op["Group"]] for i in g[op["Items"]]] if op["Group"] else raw.get(op["Items"]) or []
+        items = list(read(target, op))
         fields = {f["Name"]: f for f in op["Fields"]}
         key = op["Fields"][0]
-        want = {jmespath.search(key["Path"], i): i for i in items}
+        want = {normal(key, jmespath.search(key["Path"], i)): i for i in items}
         reads = {"aws": run(BORNAGE, "aws", "-t", name, *command, "--fields", "*", *budget)}
         if op["Table"] and target.get("connection"):
             columns = ", ".join(f["Name"] for f in op["Fields"] if f["SQL"])

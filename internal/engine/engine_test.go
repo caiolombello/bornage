@@ -421,6 +421,9 @@ func TestProcessFailures(t *testing.T) {
 	for _, tc := range []struct{ script, want string }{
 		{"echo DO_NOT_PRINT >&2; exit 1", "adapter_failed"},
 		{"echo 'An error occurred (ThrottlingException)' >&2; exit 254", "throttled"},
+		{"echo 'An error occurred (SlowDown) when calling the ListBuckets operation' >&2; exit 254", "throttled"},
+		{"echo 'An error occurred (ClusterNotFoundException)' >&2; exit 254", "gone"},
+		{"echo 'Unknown options: --bucket-region, us-east-1' >&2; exit 252", "unsupported_tool"},
 		{"echo 'Unable to locate credentials' >&2; exit 253", "credentials_missing"},
 		{"echo 'Could not connect to the endpoint URL' >&2; exit 255", "network_unreachable"},
 		{"/bin/sleep 30 & wait", "deadline_or_cancelled"},

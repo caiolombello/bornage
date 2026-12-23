@@ -54,7 +54,7 @@
         "truncated": {
           "type": "array",
           "items": { "enum": ["source", "records", "bytes"] },
-          "description": "source: the read stopped at 10,000 items, so counts are lower bounds. records: --limit, SQL LIMIT, or 20 per type in trace and unused. bytes: --bytes."
+          "description": "source: the read stopped at 10,000 items or 100 parents, so counts are lower bounds. records: --limit, SQL LIMIT, or 20 per type in trace and unused. bytes: --bytes."
         },
         "reads": { "type": "integer", "minimum": 1, "description": "How many upstream reads a trace, unused, snapshot or diff is based on." },
         "sources": {

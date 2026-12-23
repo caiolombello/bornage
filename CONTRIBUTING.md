@@ -10,11 +10,11 @@ scripts/offline.sh
 
 Tests run against synthetic data. Never commit real account IDs, names or output, and never point the test suite at AWS.
 
-`scripts/cli_check.py` runs the real AWS CLI against a fake AWS on 127.0.0.1. It covers throttling and lists longer than the read cap, and takes about two minutes.
+`scripts/cli_check.py` runs the real AWS CLI against a fake AWS on 127.0.0.1. It covers throttling, lists longer than the read cap and reads in steps, and takes a few minutes.
 
 ## Add an operation
 
-1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text.
+1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text. If AWS answers only for a parent, [declare steps](docs/adr/0004-read-in-steps.md).
 2. Add a raw-shaped response to `internal/fixture/data.go`. Put `Secret` in the fields that must be dropped.
 3. Run the new operation against a real account if you have one. [sandbox](sandbox/README.md) and `scripts/live_check.py` help.
 4. Check it against upstream: `pip install botocore==1.45.7`, then `python3 scripts/check_upstream.py`.
