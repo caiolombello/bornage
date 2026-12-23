@@ -18,36 +18,53 @@ CLI = str(ROOT / "bin/bornage")
 AWS = str(ROOT / "bin/fixtures/aws")
 BASE = ["--profile", "lab", "--region", "us-east-1", "--output", "json", "--no-cli-pager"]
 PAGE = ["--max-items", "10000", "--page-size"]
-SMALL = {"describe-route-tables"}  # EC2 lists with a page limit of 100
 QUERY = "Reservations[].Instances[].{id:InstanceId,state:State.Name,type:InstanceType}"
 TARGET = ["-t", "lab-east", "ec2", "describe-instances"]
 RUNS = 20
 
 
-def raw(service, command, *extra):
-    page = [*PAGE, "1000" if service == "ec2" and command not in SMALL else "100"]
-    if service == "elbv2":  # see NativePageSize and Unpaged in the catalog
+def raw(op, *arguments):
+    """The AWS CLI command behind one catalog operation or step."""
+    page = [*PAGE, str(op.get("PageSize") or 100)]
+    if op["NativePageSize"]:
         page = PAGE[:2]
-    if command == "describe-addresses":
+    if op.get("Unpaged"):
         page = []
-    return [AWS, *BASE, service, command, *extra, *page]
+    extra = [a.replace("{region}", "us-east-1") for a in op.get("Extra") or []]
+    return [AWS, *BASE, op["Service"], op["Command"], *extra, *arguments, *page]
 
 
+def everything(env):
+    """Every call that trace makes, by hand: lists, then one call per parent."""
+    catalog = json.loads(subprocess.check_output(["go", "run", "./scripts/catalogjson"], cwd=ROOT))
+    commands = []
+    for op in catalog:
+        if op["Service"] in ("cloudwatch", "s3api"):  # nothing refers to alarms or buckets
+            continue
+        calls = [[]]
+        for step in op["Steps"] or []:
+            step["Service"], size, found = op["Service"], step["Batch"] or 1, []
+            for call in calls:
+                command = raw(step, *call)
+                if command not in commands:
+                    commands.append(command)
+                ids = json.loads(subprocess.check_output([*command, "--query", step["Items"]], env=env))
+                found += [[*call, step["Flag"], *ids[n:n + size]] for n in range(0, len(ids), size)]
+            calls = found
+        commands += [raw(op, *call) for call in calls]
+    return commands
+
+
+INSTANCES = raw({"Service": "ec2", "Command": "describe-instances", "PageSize": 1000, "NativePageSize": False})
 CASES = {
     "List 100 instances": [
-        ("AWS CLI, full JSON", [raw("ec2", "describe-instances")]),
-        ("AWS CLI, hand-written --query", [raw("ec2", "describe-instances") + ["--query", QUERY]]),
+        ("AWS CLI, full JSON", [INSTANCES]),
+        ("AWS CLI, hand-written --query", [INSTANCES + ["--query", QUERY]]),
         ("bornage aws", [[CLI, "aws", *TARGET]]),
         ("bornage aws --count-by", [[CLI, "aws", *TARGET, "--count-by", "instance_state"]]),
     ],
     "What uses one security group": [
-        ("AWS CLI, full JSON of the 17 lists", [raw(*c) for c in (
-            ("ec2", "describe-instances"), ("ec2", "describe-volumes"), ("ec2", "describe-security-groups"),
-            ("ec2", "describe-network-interfaces"), ("ec2", "describe-subnets"), ("ec2", "describe-vpcs"),
-            ("ec2", "describe-route-tables"), ("ec2", "describe-internet-gateways"), ("ec2", "describe-nat-gateways"),
-            ("ec2", "describe-addresses"), ("ec2", "describe-vpc-endpoints"), ("elbv2", "describe-target-groups"),
-            ("rds", "describe-db-clusters"), ("elbv2", "describe-load-balancers"), ("autoscaling", "describe-auto-scaling-groups"),
-            ("rds", "describe-db-instances"), ("lambda", "list-functions"))]),
+        ("AWS CLI, full JSON of the same calls", everything),
         ("bornage trace", [[CLI, "trace", "-t", "lab-east", "sg-26709591c03e9cd19"]]),
     ],
 }
@@ -77,6 +94,7 @@ def main():
         env = {"HOME": home, "PATH": str(ROOT / "bin/fixtures"), "BORNAGE_CONFIG": str(config)}
         print(f"{platform.system()} {platform.machine()}, {os.cpu_count()} CPUs, median of {RUNS} runs")
         for title, cases in CASES.items():
+            cases = [(name, c(env) if callable(c) else c) for name, c in cases]
             times = {name: [] for name, _ in cases}
             results = {}
             for run in range(RUNS + 2):
@@ -87,8 +105,8 @@ def main():
             if title == "List 100 instances":
                 check(results)
             print(f"\n{title}")
-            for name, _ in cases:
-                print(f"  {name:36}{sum(map(len, results[name])):>9,} bytes {median(times[name]):8.1f} ms")
+            for name, commands in cases:
+                print(f"  {name:38}{len(commands):3} commands {sum(map(len, results[name])):>9,} bytes {median(times[name]):8.1f} ms")
 
 
 if __name__ == "__main__":

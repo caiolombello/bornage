@@ -15,7 +15,7 @@ import (
 func Policy(ops []*Op, regions []string) ([]byte, error) {
 	actions := make([]string, 0, len(ops))
 	for _, op := range ops {
-		actions = append(actions, op.Action)
+		actions = append(actions, op.Actions()...)
 	}
 	slices.Sort(actions)
 	type statement struct {

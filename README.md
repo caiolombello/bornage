@@ -9,7 +9,7 @@ bornage is a read-only AWS inventory CLI and MCP server, for people and for term
 
 *Bornage* is French for marking the limits of a piece of land.
 
-> **Status: early.** Every operation has been compared with real AWS answers in one account, through the AWS CLI and through Steampipe. See [what is left before v1.0](docs/roadmap.md).
+> **Status: early.** Every operation has been compared with real AWS answers in one account. See [what is left before v1.0](docs/roadmap.md).
 
 ```console
 $ bornage trace -t lab-east sg-26709591c03e9cd19
@@ -24,7 +24,7 @@ referenced_by   1       db_instance         ledger-2                security_gro
 referenced_by   1       db_instance         orders                  security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       db_instance         reporting               security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       network_interface   eni-307aa08745350c86b   security_group_ids   sg-26709591c03e9cd19
-  9 returned, 9 matched, 349 observed
+  9 returned, 9 matched, 361 observed
 ```
 
 ## Try it without an AWS account
@@ -89,7 +89,7 @@ Two optional top-level keys: `groups` names lists of targets for `--group`, and 
 | `bornage aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
 | `bornage query SQL` | Read through Steampipe with a small SELECT grammar |
 | `bornage trace ID` | Follow references from one resource, in both directions, and its route to the internet |
-| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers and security groups that nothing uses |
+| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
@@ -148,7 +148,7 @@ A client can narrow the targets but never add one. For agents that run shell com
 
 ## Read a report
 
-The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope.
+The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope, which [stays compatible](docs/adr/0005-v1-is-frozen.md).
 
 - `observed`, `matched` and `returned` count rows read, rows left after filters and records shown.
 - `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`, or 20 per type in `trace` and `unused`) or `bytes` (`--bytes`).
@@ -167,7 +167,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
 [Apache-2.0](LICENSE). Not affiliated with Amazon Web Services or Turbot.

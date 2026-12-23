@@ -39,11 +39,12 @@ type snapshotRead struct {
 func (e *Engine) readAll(ctx context.Context, t config.Target, ops []*catalog.Op, fields func(*catalog.Op) []*catalog.Field) ([][]report.Record, []report.Source) {
 	rows := make([][]report.Record, len(ops))
 	sources := make([]report.Source, len(ops))
+	shared := &lists{}
 	each(len(ops), e.Workers, func(i int) {
 		s := report.Source{Operation: ops[i].Name()}
 		code := "deadline_or_cancelled"
 		if ctx.Err() == nil {
-			rows[i], s.Truncated, code = e.readAWS(ctx, t, read{op: ops[i], fields: fields(ops[i])})
+			rows[i], s.Truncated, code = e.readAWS(ctx, t, read{op: ops[i], fields: fields(ops[i]), lists: shared})
 		}
 		s.Observed, s.Error = len(rows[i]), problem(code)
 		sources[i] = s

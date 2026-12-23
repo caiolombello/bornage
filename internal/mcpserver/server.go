@@ -99,7 +99,7 @@ func New(e *engine.Engine, targets []config.Target, o report.Options, version st
 	}
 	one := 1.0
 	limit, depth := float64(o.Limit), 6.0
-	maxID, maxSQL, maxItems := 160, 2048, 16
+	maxID, maxSQL, maxItems := 281, 2048, 16
 
 	add(srv, s, "bornage_catalog", "Catalog", "List the served targets and readable operations, or the fields of one operation. Contacts nothing.", false,
 		func(p map[string]*jsonschema.Schema) { p["operation"].Enum = operations }, s.catalog)

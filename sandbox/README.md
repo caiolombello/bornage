@@ -1,6 +1,6 @@
 # Live check
 
-Terraform for a small, short-lived estate with at least one of almost everything bornage reads. Use it to compare bornage with real AWS answers. It costs well under one US dollar for a few hours, in two Regions. Destroy it the same day.
+Terraform for a small, short-lived estate with at least one of almost everything bornage reads. Use it to compare bornage with real AWS answers. It costs about one US dollar for a few hours, in two Regions. Destroy it the same day.
 
 Nothing accepts traffic from the internet. The one rule open to the world sits on an internal load balancer.
 
@@ -25,5 +25,6 @@ cd sandbox && terraform destroy
 
 - `tags` and `instance_profile` help in organizations that require them.
 - `extra.tf` holds what the harder [evaluation](../docs/agent-evaluation.md) questions ask about. `second_region` is `sa-east-1` unless you change it.
+- `services.tf` holds the bucket, the ECS service and the EKS cluster. They change the answers of the evaluation, so ask the questions first and add this file afterwards.
 - `extra_security_groups = 1005` checks a list longer than one page. Security groups are free.
 - The state and `*.tfvars` are ignored by Git. The state holds a throwaway certificate key.

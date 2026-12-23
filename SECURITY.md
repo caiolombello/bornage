@@ -14,11 +14,11 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 | --- | --- |
 | Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations. Unknown operations stop before any process starts |
 | Reading the wrong account | Explicit targets only. On the AWS CLI path, STS must return the configured account and role before anything else is read |
-| Flag, shell or SQL injection | Fixed argument lists and no shell. SQL is parsed into catalog fields and typed values, then written again. No caller text is forwarded |
-| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before bornage reads them |
+| Flag, shell or SQL injection | Fixed argument lists and no shell. Where one AWS answer feeds the next call, each value must match an ARN or name pattern. SQL is parsed into catalog fields and typed values, then written again. No caller text is forwarded |
+| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, ECS task definitions, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before bornage reads them |
 | Leaking diagnostics | Adapter stderr is held in memory to choose an error code, then discarded. Usage errors never repeat your input |
 | Injection through labels | Names outside a plain alphabet become `[withheld]` |
-| Resource exhaustion | 10,000 items per read, 32 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
+| Resource exhaustion | 10,000 items per read, 100 calls per step of a read, 32 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
 | Inherited credentials or endpoints | Adapters start with a short, fixed environment. Access keys, proxies, custom config paths and endpoint overrides are not passed on |
 | Tampered scope | A config writable by group or others is refused |
 | Edited snapshots | `diff` validates every value in a file as strictly as an adapter reply. Files are created with mode 0600 and never overwritten |
@@ -29,6 +29,7 @@ The MCP server applies the same rules. It serves only the targets chosen at laun
 ## What it does not solve
 
 - **Steampipe resolves its own credentials.** For `query`, the configured role is not verified. Returned rows must match the account and Region, but a wrong connection that returns no rows looks like an empty account. Bind each connection to one profile and one Region, and avoid aggregators.
+- **Bucket lists name no account.** AWS does not say who owns a listed bucket. The identity check before the read is what ties the list to the target.
 - **Labels can still persuade.** A plain sentence in a `Name` tag passes validation. Clients must treat names as data.
 - **Time of check.** The profile could change between the identity check and the read. Do not edit profiles during a run.
 - **The audit log is a local file.** The user who runs bornage can alter it. Forward it if you need evidence.

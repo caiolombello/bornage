@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,35 +82,96 @@ func aws(args []string) {
 	if operation == "sts get-caller-identity" {
 		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"}
 	} else {
-		op := catalog.Find(operation)
-		paging := []string{"--max-items", "10000", "--page-size", "100"}
-		if op != nil && op.PageSize > 0 {
-			paging[3] = strconv.Itoa(op.PageSize)
-		}
-		switch operation {
-		case "ec2 describe-addresses":
-			paging = nil // no paginator, so the real CLI knows neither option
-		case "elbv2 describe-load-balancers", "elbv2 describe-target-groups":
-			// The real CLI takes --page-size here for the native PageSize
-			// parameter, turns pagination off and then refuses --max-items.
-			if slices.Contains(flags, "--page-size") {
-				fail(252, "Cannot specify --no-paginate along with pagination arguments: --max-items")
-			}
-			paging = paging[:2]
-		}
-		if op == nil || !slices.Equal(flags, append(slices.Clone(op.Extra), paging...)) {
+		expected, native, paged, known := expect(operation, account.Region)
+		given := map[string][]string{}
+		if !known || len(flags) < len(expected) || !slices.Equal(flags[:len(expected)], expected) {
 			fail(252, "unexpected operation")
 		}
-		if args[1] == "denied" && op.Service == "rds" {
+		flags = flags[len(expected):]
+		if paged {
+			n := len(flags) - 4
+			if native {
+				// The real CLI takes --page-size here for the native PageSize
+				// parameter, turns pagination off and then refuses --max-items.
+				if slices.Contains(flags, "--page-size") {
+					fail(252, "Cannot specify --no-paginate along with pagination arguments: --max-items")
+				}
+				n += 2
+			}
+			if n < 0 || flags[n] != "--max-items" || flags[n+1] != "10000" || (!native && (flags[n+2] != "--page-size" || flags[n+3] != pageSize(operation))) {
+				fail(252, "unexpected paging")
+			}
+			flags = flags[:n]
+		}
+		if !parents(flags, operation, given) {
+			fail(252, "unexpected arguments")
+		}
+		if args[1] == "denied" && strings.HasPrefix(operation, "rds ") {
 			fail(254, "An error occurred (AccessDenied) when calling the DescribeDBInstances operation: User: "+fixture.Secret+" is not authorized to perform: rds:DescribeDBInstances")
 		}
-		data = fixture.Response(account, operation)
+		data = fixture.Narrow(fixture.Response(account, operation), given)
 	}
 	out, err := jmespath.Search(expression, fixture.Normalize(data))
 	if err != nil {
 		fail(255, "Bad value for --query")
 	}
 	print(out)
+}
+
+// expect returns the fixed arguments and the paging of a catalog operation, or
+// of a step that comes before one.
+func expect(operation, region string) (fixed []string, native, paged, known bool) {
+	if op := catalog.Find(operation); op != nil {
+		for _, a := range op.Extra {
+			fixed = append(fixed, strings.ReplaceAll(a, "{region}", region))
+		}
+		return fixed, op.NativePageSize, !op.Unpaged, true
+	}
+	if s := step(operation); s != nil {
+		return nil, s.NativePageSize, true, true
+	}
+	return nil, false, false, false
+}
+
+func step(operation string) *catalog.Step {
+	for i := range catalog.Ops {
+		for j := range catalog.Ops[i].Steps {
+			if s := &catalog.Ops[i].Steps[j]; catalog.Ops[i].Service+" "+s.Command == operation {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+func pageSize(operation string) string {
+	if op := catalog.Find(operation); op != nil && op.PageSize > 0 {
+		return strconv.Itoa(op.PageSize)
+	}
+	return "100"
+}
+
+// parents reads the arguments that steps produced. The real CLI would refuse
+// a call without them, or answer for a default cluster.
+func parents(flags []string, operation string, out map[string][]string) bool {
+	name := ""
+	for _, f := range flags {
+		if strings.HasPrefix(f, "--") {
+			name = f
+			out[name] = nil
+		} else if name == "" {
+			return false
+		} else {
+			out[name] = append(out[name], f)
+		}
+	}
+	want := 0
+	if op := catalog.Find(operation); op != nil {
+		want = len(op.Steps)
+	} else if operation == "ecs list-services" || operation == "eks list-nodegroups" {
+		want = 1
+	}
+	return len(out) == want && !slices.ContainsFunc(slices.Collect(maps.Values(out)), func(v []string) bool { return len(v) == 0 })
 }
 
 var statement = regexp.MustCompile(`^SELECT (.+) FROM "([a-z0-9_]+)"\.([a-z0-9_]+) WHERE (.+) ORDER BY ([a-z_]+) LIMIT ([0-9]+)$`)

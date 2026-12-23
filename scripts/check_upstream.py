@@ -17,6 +17,8 @@ from botocore import xform_name
 PLUGIN = "v1.38.2"
 SOURCE = f"https://raw.githubusercontent.com/turbot/steampipe-plugin-aws/{PLUGIN}/aws/table_%s.go"
 COMMON = {"account_id", "region"}
+MODELS = {"s3api": "s3"}  # AWS CLI service names that are not the model name
+ACTIONS = {"ListBuckets": "ListAllMyBuckets"}  # IAM actions not named after the operation
 WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "DestinationCidrBlock": "0.0.0.0/0"}
 
 
@@ -40,6 +42,38 @@ def enum(shape, path):
     return shape.enum
 
 
+def find(model, command):
+    names = [n for n in model.operation_names if xform_name(n, "-") == command]
+    return model.operation_model(names[0]) if len(names) == 1 else None
+
+
+def flags(operation):
+    return {"--" + xform_name(name, "-"): shape for name, shape in operation.input_shape.members.items()}
+
+
+def check_steps(op, model, paginators):
+    """Every step must list strings that the following calls accept as arguments."""
+    calls = [*op["Steps"], op]
+    for i, step in enumerate(op["Steps"]):
+        operation = find(model, step["Command"])
+        if operation is None:
+            yield f"no such step {step['Command']}"
+            continue
+        if step["Action"].split(":")[1] != operation.name:
+            yield f"IAM action {step['Action']} does not match {operation.name}"
+        pages = paginators.get(operation.name)
+        if not pages or pages["result_key"] != step["Items"].split("[")[0] or step["NativePageSize"] != (pages["limit_key"] == "PageSize"):
+            yield f"{step['Command']} is not paged the way the catalog says"
+        elif not step["NativePageSize"] and (operation.input_shape.members[pages["limit_key"]].metadata.get("max") or 100) < 100:
+            yield f"{step['Command']}: page size is above the API maximum"
+        if not isinstance((jmespath.search(step["Items"], sample(operation.output_shape)) or [None])[0], str):
+            yield f"{step['Command']} does not list strings"
+        for later in calls[i + 1:]:
+            shape = flags(find(model, later["Command"])).get(step["Flag"])
+            if shape is None or (shape.type_name == "list") != bool(step["Batch"]):
+                yield f"{later['Command']} does not take {step['Flag']}"
+
+
 def main():
     catalog = json.loads(subprocess.check_output(["go", "run", "./scripts/catalogjson"]))
     session = botocore.session.Session()
@@ -47,15 +81,20 @@ def main():
     errors = []
     for op in catalog:
         label = f"{op['Service']} {op['Command']}"
-        model = session.get_service_model(op["Service"])
-        names = [n for n in model.operation_names if xform_name(n, "-") == op["Command"]]
-        if len(names) != 1:
+        model = session.get_service_model(MODELS.get(op["Service"], op["Service"]))
+        operation = find(model, op["Command"])
+        if operation is None:
             errors.append(f"{label}: no such operation")
             continue
-        operation = model.operation_model(names[0])
-        if op["Action"].split(":")[1] != names[0]:
-            errors.append(f"{label}: IAM action {op['Action']} does not match {names[0]}")
-        pages = loader.load_service_model(op["Service"], "paginators-1")["pagination"].get(names[0])
+        if op["Action"].split(":")[1] != ACTIONS.get(operation.name, operation.name):
+            errors.append(f"{label}: IAM action {op['Action']} does not match {operation.name}")
+        paginators = loader.load_service_model(model.service_name, "paginators-1")["pagination"]
+        pages = paginators.get(operation.name)
+        op["Steps"] = op["Steps"] or []
+        errors += [f"{label}: {e}" for e in check_steps(op, model, paginators)]
+        required = {"--" + xform_name(n, "-") for n in operation.input_shape.required_members}
+        if required - {s["Flag"] for s in op["Steps"]} - set(op["Extra"] or []):
+            errors.append(f"{label}: a required argument is missing")
         result = pages and pages["result_key"]
         if op["Unpaged"] != (pages is None):
             errors.append(f"{label}: Unpaged does not match the API")
@@ -75,7 +114,8 @@ def main():
                 row[k] = v if row.get(k) in (None, []) else row[k]
         if op["Owner"] and not rows[0]["_owner"]:
             errors.append(f"{label}: owner path is empty")
-        top = operation.output_shape.members[op["Group"] or op["Items"]].member
+        top = operation.output_shape.members[(op["Group"] or op["Items"]).strip("[]")]
+        top = top if op["Items"].startswith("[") else top.member  # one item, not a list
         item = top.members[op["Items"]].member if op["Group"] else top
         for field in op["Fields"]:
             value = row[field["Name"]]

@@ -22,17 +22,20 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 ## Operations
 
 - `ec2` describe-instances, describe-volumes, describe-security-groups, describe-network-interfaces, describe-subnets, describe-vpcs, describe-route-tables, describe-internet-gateways, describe-nat-gateways, describe-addresses, describe-vpc-endpoints
-- `elbv2` describe-load-balancers, describe-target-groups
+- `elbv2` describe-load-balancers, describe-listeners, describe-target-groups
 - `autoscaling` describe-auto-scaling-groups
 - `rds` describe-db-instances, describe-db-clusters
 - `acm` list-certificates
 - `lambda` list-functions
+- `ecs` describe-clusters, describe-services
+- `eks` describe-cluster, describe-nodegroup
+- `s3api` list-buckets
 - `cloudwatch` describe-alarms
 
 ## Read the report
 
 - `partial: true` means something failed or was cut. Say so in your answer.
-- `truncated`: `source` means the read stopped at 10,000 items, so counts are lower bounds. `records` or `bytes` means not all matches are listed, but `matched` and `by_type` count them all.
+- `truncated`: `source` means the read stopped at 10,000 items or 100 parents, so counts are lower bounds. `records` or `bytes` means not all matches are listed, but `matched` and `by_type` count them all.
 - `error.code` applies to one scope. Other results are still valid.
 - `search_incomplete` means the resource may exist. A missing edge in `trace` does not prove that nothing depends on it.
 - `to_internet` shows a default route, not whether traffic is allowed.

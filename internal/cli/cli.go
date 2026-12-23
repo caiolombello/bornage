@@ -338,10 +338,11 @@ func (a *app) unusedCmd() *cobra.Command {
 
   volume, elastic_ip   not attached or associated
   nat_gateway          no route table uses it
-  load_balancer        no target group. It may still redirect or answer itself
-  target_group         no load balancer or Auto Scaling group
+  load_balancer        no listener
+  target_group         no load balancer, Auto Scaling group or ECS service
   network_interface    not attached
   internet_gateway     not attached to a VPC
+  certificate          AWS reports it as not in use
   security_group       no resource or other group refers to it. Default groups
                        are left out, because AWS does not let you delete them
 

@@ -15,9 +15,23 @@ type Field struct {
 	List     bool     // the value is a list of Kind
 	Comma    bool     // the list arrives as one comma separated string
 	Ref      string   // node type this value points at
+	Part     bool     // the item is a part of Ref, so trace goes from the whole to the part
 	Default  bool     // returned when no fields are requested
 	Volatile bool     // changes on its own, so diff ignores it
 	Enum     []string // accepted filter values, checked before anything runs
+}
+
+// Step lists the values that the next call takes as an argument, for an API
+// that answers for one parent, or only for names it is given.
+type Step struct {
+	Command string
+	Items   string // JMESPath to a list of strings
+	Flag    string // argument of every later call
+	Batch   int    // values per call, one when zero
+	ARN     bool   // the values are ARNs, not names
+	Action  string
+	// NativePageSize is the same as in Op.
+	NativePageSize bool
 }
 
 // Op is one read-only AWS CLI operation.
@@ -28,7 +42,8 @@ type Op struct {
 	Items   string   // JMESPath of the item list
 	Group   string   // optional parent list when ownership sits on the parent
 	Owner   string   // JMESPath of an account ID or ARN that must match the target
-	Extra   []string // fixed additional arguments
+	Extra   []string // fixed additional arguments, {region} becomes the target's Region
+	Steps   []Step   // lists read first, whose values become arguments
 	// PageSize is how many items to ask for per request, 100 when zero.
 	PageSize int
 	// NativePageSize marks an API parameter called PageSize. The AWS CLI then
@@ -54,6 +69,15 @@ func (o *Op) Field(name string) *Field {
 }
 
 func (o *Op) Key() *Field { return &o.Fields[0] }
+
+// Actions returns every IAM action the operation needs.
+func (o *Op) Actions() []string {
+	var out []string
+	for _, s := range o.Steps {
+		out = append(out, s.Action)
+	}
+	return append(out, o.Action)
+}
 
 // Select resolves field names. No names means the default set, "*" means all.
 // The key is always present so every record stays identifiable.
@@ -323,6 +347,24 @@ var Ops = []Op{
 		},
 	},
 	{
+		// Only the default certificate of a listener is listed here. Extra ones
+		// need another call per listener. Default actions can hold an OpenID
+		// client secret, which has no Field.
+		Service: "elbv2", Command: "describe-listeners", Node: "listener", Items: "Listeners",
+		Owner: "ListenerArn", Action: "elasticloadbalancing:DescribeListeners", NativePageSize: true,
+		Steps: []Step{{Command: "describe-load-balancers", Items: "LoadBalancers[].LoadBalancerArn", Flag: "--load-balancer-arn", ARN: true,
+			Action: "elasticloadbalancing:DescribeLoadBalancers", NativePageSize: true}},
+		Fields: []Field{
+			{Name: "listener_arn", Path: "ListenerArn", Kind: ARN, Default: true},
+			{Name: "load_balancer_name", Path: "LoadBalancerArn", Kind: ELBName, Ref: "load_balancer", Part: true, Default: true},
+			{Name: "port", Path: "Port", Kind: Number, Default: true},
+			{Name: "protocol", Path: "Protocol", Kind: Slug, Default: true},
+			{Name: "default_action_types", Path: "DefaultActions[].Type", Kind: Slug, List: true, Default: true},
+			{Name: "certificate_arns", Path: "Certificates[].CertificateArn", Kind: ARN, List: true, Ref: "certificate", Default: true},
+			{Name: "target_group_names", Path: "[DefaultActions[].TargetGroupArn,DefaultActions[].ForwardConfig.TargetGroups[].TargetGroupArn][]", Kind: ELBName, List: true, Ref: "target_group"},
+		},
+	},
+	{
 		Service: "autoscaling", Command: "describe-auto-scaling-groups", Node: "auto_scaling_group", Items: "AutoScalingGroups",
 		Owner: "AutoScalingGroupARN", Table: "aws_ec2_autoscaling_group", Action: "autoscaling:DescribeAutoScalingGroups",
 		Fields: []Field{
@@ -375,8 +417,7 @@ var Ops = []Op{
 	{
 		// The API hides every key type except RSA 1024 and 2048 unless asked.
 		// Steampipe needs acm:DescribeCertificate for the dates, so SQL is not
-		// offered. Which listener uses a certificate takes one call per load
-		// balancer, so certificates are not part of trace.
+		// offered.
 		Service: "acm", Command: "list-certificates", Node: "certificate", Items: "CertificateSummaryList",
 		Extra: []string{"--includes", "keyTypes=RSA_1024,RSA_2048,RSA_3072,RSA_4096,EC_prime256v1,EC_secp384r1,EC_secp521r1"},
 		Owner: "CertificateArn", Action: "acm:ListCertificates",
@@ -389,6 +430,95 @@ var Ops = []Op{
 			{Name: "type", Path: "Type", Kind: Slug, Enum: certTypes},
 			{Name: "key_algorithm", Path: "KeyAlgorithm", Kind: Slug},
 			{Name: "renewal_eligibility", Path: "RenewalEligibility", Kind: Slug},
+		},
+	},
+	{
+		// describe-clusters without names answers for a cluster called default.
+		Service: "ecs", Command: "describe-clusters", Node: "ecs_cluster", Items: "clusters",
+		Owner: "clusterArn", Action: "ecs:DescribeClusters", Unpaged: true,
+		Steps: []Step{{Command: "list-clusters", Items: "clusterArns[]", Flag: "--clusters", Batch: 100, ARN: true, Action: "ecs:ListClusters"}},
+		Fields: []Field{
+			{Name: "name", Path: "clusterArn", Kind: ARNName, Default: true},
+			{Name: "status", Path: "status", Kind: Slug, Default: true},
+			{Name: "active_services_count", Path: "activeServicesCount", Kind: Number, Default: true, Volatile: true},
+			{Name: "running_tasks_count", Path: "runningTasksCount", Kind: Number, Default: true, Volatile: true},
+			{Name: "pending_tasks_count", Path: "pendingTasksCount", Kind: Number, Volatile: true},
+			{Name: "registered_container_instances_count", Path: "registeredContainerInstancesCount", Kind: Number, Volatile: true},
+		},
+	},
+	{
+		// Task definitions hold environment variables. Only the name is read.
+		Service: "ecs", Command: "describe-services", Node: "ecs_service", Items: "services",
+		Owner: "serviceArn", Action: "ecs:DescribeServices", Unpaged: true,
+		Steps: []Step{
+			{Command: "list-clusters", Items: "clusterArns[]", Flag: "--cluster", ARN: true, Action: "ecs:ListClusters"},
+			{Command: "list-services", Items: "serviceArns[]", Flag: "--services", Batch: 10, ARN: true, Action: "ecs:ListServices"},
+		},
+		Fields: []Field{
+			{Name: "name", Path: "serviceArn", Kind: ARNName, Default: true},
+			{Name: "status", Path: "status", Kind: Slug, Default: true},
+			{Name: "desired_count", Path: "desiredCount", Kind: Number, Default: true},
+			{Name: "running_count", Path: "runningCount", Kind: Number, Default: true, Volatile: true},
+			{Name: "launch_type", Path: "launchType", Kind: Slug, Default: true},
+			{Name: "scheduling_strategy", Path: "schedulingStrategy", Kind: Slug},
+			{Name: "task_definition", Path: "taskDefinition", Kind: ARN},
+			{Name: "created_at", Path: "createdAt", Kind: Time},
+			{Name: "assign_public_ip", Path: "networkConfiguration.awsvpcConfiguration.assignPublicIp", Kind: Slug},
+			{Name: "cluster_name", Path: "clusterArn", Kind: ARNName, Ref: "ecs_cluster"},
+			{Name: "subnet_ids", Path: "networkConfiguration.awsvpcConfiguration.subnets[]", Kind: ID, List: true, Ref: "subnet"},
+			{Name: "security_group_ids", Path: "networkConfiguration.awsvpcConfiguration.securityGroups[]", Kind: ID, List: true, Ref: "security_group"},
+			{Name: "target_group_names", Path: "loadBalancers[].targetGroupArn", Kind: ELBName, List: true, Ref: "target_group"},
+		},
+	},
+	{
+		Service: "eks", Command: "describe-cluster", Node: "eks_cluster", Items: "[cluster]",
+		Owner: "arn", Action: "eks:DescribeCluster", Unpaged: true,
+		Steps: []Step{{Command: "list-clusters", Items: "clusters[]", Flag: "--name", Action: "eks:ListClusters"}},
+		Fields: []Field{
+			{Name: "name", Path: "name", Kind: Slug, Default: true},
+			{Name: "status", Path: "status", Kind: Slug, Default: true},
+			{Name: "version", Path: "version", Kind: Slug, Default: true},
+			{Name: "endpoint_public_access", Path: "resourcesVpcConfig.endpointPublicAccess", Kind: Bool, Default: true},
+			{Name: "endpoint_open_to_world", Path: "resourcesVpcConfig.endpointPublicAccess&&contains(not_null(resourcesVpcConfig.publicAccessCidrs,`[]`),'0.0.0.0/0')", Kind: Bool, Default: true},
+			{Name: "endpoint_private_access", Path: "resourcesVpcConfig.endpointPrivateAccess", Kind: Bool},
+			{Name: "created_at", Path: "createdAt", Kind: Time},
+			{Name: "vpc_id", Path: "resourcesVpcConfig.vpcId", Kind: ID, Ref: "vpc"},
+			{Name: "subnet_ids", Path: "resourcesVpcConfig.subnetIds[]", Kind: ID, List: true, Ref: "subnet"},
+			{Name: "security_group_ids", Path: "[resourcesVpcConfig.securityGroupIds,[resourcesVpcConfig.clusterSecurityGroupId]][] | [?@]", Kind: ID, List: true, Ref: "security_group"},
+		},
+	},
+	{
+		Service: "eks", Command: "describe-nodegroup", Node: "eks_nodegroup", Items: "[nodegroup]",
+		Owner: "nodegroupArn", Action: "eks:DescribeNodegroup", Unpaged: true,
+		Steps: []Step{
+			{Command: "list-clusters", Items: "clusters[]", Flag: "--cluster-name", Action: "eks:ListClusters"},
+			{Command: "list-nodegroups", Items: "nodegroups[]", Flag: "--nodegroup-name", Action: "eks:ListNodegroups"},
+		},
+		Fields: []Field{
+			{Name: "name", Path: "nodegroupArn", Kind: ARNName, Default: true},
+			{Name: "status", Path: "status", Kind: Slug, Default: true},
+			{Name: "version", Path: "version", Kind: Slug, Default: true},
+			{Name: "capacity_type", Path: "capacityType", Kind: Slug, Default: true},
+			{Name: "desired_size", Path: "scalingConfig.desiredSize", Kind: Number, Default: true},
+			{Name: "min_size", Path: "scalingConfig.minSize", Kind: Number},
+			{Name: "max_size", Path: "scalingConfig.maxSize", Kind: Number},
+			{Name: "instance_types", Path: "instanceTypes[]", Kind: Slug, List: true},
+			{Name: "created_at", Path: "createdAt", Kind: Time},
+			{Name: "cluster_name", Path: "clusterName", Kind: Slug, Ref: "eks_cluster"},
+			{Name: "subnet_ids", Path: "subnets[]", Kind: ID, List: true, Ref: "subnet"},
+			{Name: "auto_scaling_group_names", Path: "resources.autoScalingGroups[].name", Kind: Text, List: true, Ref: "auto_scaling_group"},
+		},
+	},
+	{
+		// The response names no account. The identity check before the read is
+		// what ties it to the target. Settings such as public access take
+		// several calls per bucket and are not read.
+		Service: "s3api", Command: "list-buckets", Node: "bucket", PageSize: 1000, Items: "Buckets",
+		Extra: []string{"--bucket-region", "{region}"}, Action: "s3:ListAllMyBuckets",
+		Fields: []Field{
+			{Name: "name", Path: "Name", Kind: Slug, Default: true},
+			{Name: "creation_date", Path: "CreationDate", Kind: Time, Default: true},
+			{Name: "region", Path: "BucketRegion", Kind: Slug, Default: true},
 		},
 	},
 	{

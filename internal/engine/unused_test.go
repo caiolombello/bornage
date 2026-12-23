@@ -36,7 +36,7 @@ func TestUnused(t *testing.T) {
 	}
 	delete(got, "volume")
 	want := map[string][]string{"elastic_ip": {fixture.ID(lab, "eipalloc-", "forgotten")}, "load_balancer": {"ingest"}, "target_group": {"checkout-old"},
-		"internet_gateway": {fixture.ID(lab, "igw-", "spare")}, "security_group": {fixture.ID(lab, "sg-", "legacy")}}
+		"certificate": {"arn:aws:acm:us-east-1:111111111111:certificate/00000000-0000-4000-8000-000000000003"}, "internet_gateway": {fixture.ID(lab, "igw-", "spare")}, "security_group": {fixture.ID(lab, "sg-", "legacy")}}
 	a, _ := json.Marshal(got)
 	b, _ := json.Marshal(want)
 	if string(a) != string(b) {
@@ -104,7 +104,7 @@ func TestDefaultGroupsAndSharedResourcesAreLeftOut(t *testing.T) {
 			return []byte(`{"rows":[` + strings.Join([]string{row("sg-00000001", "default", "111111111111", "null"), row("sg-00000002", "shared", "222222222222", "null"),
 				row("sg-00000003", "sender", "111111111111", `["sg-00000004"]`), row("sg-00000004", "receiver", "111111111111", "null")}, ",") + `],"more":false}`), ""
 		}
-		return []byte(`{"rows":[],"more":false}`), ""
+		return []byte(`{"rows":[],"ids":[],"more":false}`), ""
 	})
 	rep, err := e.Unused(t.Context(), pick(t, e, "lab-east"), nil)
 	if got := listed(rep.Results[0])["security_group"]; err != nil || !slices.Equal(got, []string{"sg-00000003"}) {

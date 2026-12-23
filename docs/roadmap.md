@@ -2,15 +2,19 @@
 
 ## Before v1.0
 
-1. **More accounts.** On 2026-12-22 all nineteen operations matched the raw AWS answers in one account, through AWS CLI 2.36.14 and Steampipe 2.6.0 with its AWS plugin 1.38.2. The [sandbox](../sandbox/README.md) added instances, volumes, a load balancer, an Auto Scaling group, databases and 1,010 security groups. A role with only the policy from `bornage policy` could read everything. Throttling and lists longer than 10,000 items were checked with the real AWS CLI against a [fake AWS on the same machine](../scripts/cli_check.py), on Linux and macOS. Still open: a live account read from macOS, Regions outside the default partition and use by someone other than the author.
-2. **Freeze the v1 envelope** after that.
+The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left:
 
-## Next
+- **A live account read from macOS.** CI on macOS runs the real AWS CLI against a [fake AWS on the same machine](../scripts/cli_check.py), and the author has used the tool on a Mac. The comparison of every field with the raw AWS answers has only run on Linux.
+- **A Region outside the default partition**, such as GovCloud or China. The patterns accept those ARNs, but no live answer has been read.
+- **Use by someone other than the author.** If you try it, [tell how it went](https://github.com/caiolombello/bornage/issues), including what did not work.
 
-- S3, ECS and EKS. They need a second call per item or are not regional, which the catalog cannot express yet. Load balancer listeners have the same problem, so certificates are not part of `trace`.
-- Evaluate Powerpipe controls as an input, and the AWS Agent Toolkit as a neighbour.
+## Checked so far
 
-Not planned: commands that change AWS, a way to read every account at once, and compliance rules.
+On 2026-12-23 all twenty-five operations returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer with a certificate, databases, an ECS service without tasks, an EKS cluster with an empty node group and a bucket.
+
+On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
+
+Not planned: commands that change AWS, a way to read every account at once, and compliance rules. [Powerpipe does those](adr/0006-neighbours.md).
 
 ## Known limits
 
@@ -18,8 +22,11 @@ Not planned: commands that change AWS, a way to read every account at once, and 
 - Filters on the AWS CLI path run after the read. They reduce output, not API calls.
 - An early target can use the whole record budget. Later targets still show their counts.
 - CloudWatch covers metric alarms only, not composite or log alarms.
+- An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, clusters or batches.
+- S3 shows bucket names, dates and Regions, not their settings. ECS task definitions are not read.
+- Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
-- `unused` does not see launch templates, and a load balancer without a target group may still redirect.
+- `unused` does not see launch templates.
 - SQL filters take `=` only.
 - `diff` cannot match rows whose name was withheld.
 - Windows is not supported. Cancellation relies on Unix process groups.

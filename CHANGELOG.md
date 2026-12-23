@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 2026-12-23
+
+- Six more operations: load balancer listeners, ECS clusters and services, EKS clusters and node groups, and S3 buckets of the target's Region. [Some read in steps](docs/adr/0004-read-in-steps.md)
+- `trace` follows a certificate to its listener and load balancer, and an ECS service or EKS cluster to its network and target groups. It makes more calls for that: 7.3 seconds instead of 5.0 in a small live account
+- `unused` lists certificates that AWS reports as not in use. A load balancer now counts as unused when it has no listener, not when it has no target group
+- The `bornage/v1` report format is [frozen](docs/adr/0005-v1-is-frozen.md). A test fails on any change that would break a client
+- S3 throttling is reported as `throttled`. New error code `unsupported_tool` for an AWS CLI too old to know an option
+- `bornage policy` needs to be applied again: it holds ten new actions
+- [How bornage relates to Powerpipe and the Agent Toolkit for AWS](docs/adr/0006-neighbours.md)
+
 ## 0.3.0 2026-12-23
 
 - `bornage unused` lists volumes, Elastic IPs, gateways, load balancers, target groups, network interfaces and security groups that nothing uses. It says what it cannot see, and names the types it could not judge
