@@ -25,6 +25,7 @@ type read struct {
 	count  *catalog.Field   // groups instead of rows, when set
 	where  []condition
 	sql    bool
+	lists  *lists // shared between reads of one run, may be nil
 }
 
 func decode(data []byte, v any) bool {
@@ -34,6 +35,15 @@ func decode(data []byte, v any) bool {
 }
 
 func (e *Engine) aws(ctx context.Context, t config.Target, args ...string) ([]byte, string) {
+	// Reads fan out into calls, so the limit on processes applies here.
+	if e.slots != nil {
+		select {
+		case e.slots <- struct{}{}:
+			defer func() { <-e.slots }()
+		case <-ctx.Done():
+			return nil, "deadline_or_cancelled"
+		}
+	}
 	return e.run(ctx, "aws", append([]string{"--profile", t.Profile, "--region", t.Region,
 		"--output", "json", "--no-cli-pager", "--no-cli-auto-prompt"}, args...)...)
 }
@@ -77,16 +87,43 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 	return "{rows:" + items + ",more:NextToken!=`null`}"
 }
 
+// readAWS runs one operation, once or once per set of arguments its steps
+// produced, and returns the rows sorted by key.
 func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report.Record, bool, string) {
-	args := append([]string{r.op.Service, r.op.Command}, r.op.Extra...)
-	if !r.op.Unpaged {
-		args = append(args, "--max-items", strconv.Itoa(sourceLimit))
+	calls, more, code := e.arguments(ctx, t, r)
+	if code != "" {
+		return nil, false, code
 	}
-	if !r.op.Unpaged && !r.op.NativePageSize {
-		args = append(args, "--page-size", strconv.Itoa(cmp.Or(r.op.PageSize, 100)))
+	parts, cut, codes := make([][]report.Record, len(calls)), make([]bool, len(calls)), make([]string, len(calls))
+	each(len(calls), e.Workers, func(i int) {
+		parts[i], cut[i], codes[i] = e.call(ctx, t, r, calls[i])
+	})
+	var out []report.Record
+	for i := range calls {
+		// Something listed a moment ago can be gone by now. That is not a failure.
+		if codes[i] != "" && (codes[i] != "gone" || len(r.op.Steps) == 0) {
+			return nil, false, codes[i]
+		}
+		out, more = append(out, parts[i]...), more || cut[i]
 	}
-	args = append(args, "--query", Projection(r.op, r.fields))
-	data, code := e.aws(ctx, t, args...)
+	// The service does not promise an order. Sort so budgets keep the same prefix.
+	key := r.op.Key().Name
+	slices.SortStableFunc(out, func(a, b report.Record) int {
+		return strings.Compare(a.Get(key).(string), b.Get(key).(string))
+	})
+	if len(out) > sourceLimit {
+		return out[:sourceLimit], true, ""
+	}
+	return out, more, ""
+}
+
+func (e *Engine) call(ctx context.Context, t config.Target, r read, extra []string) ([]report.Record, bool, string) {
+	args := []string{r.op.Service, r.op.Command}
+	for _, a := range r.op.Extra {
+		args = append(args, strings.ReplaceAll(a, "{region}", t.Region))
+	}
+	args = append(append(args, extra...), paging(r.op.Unpaged, r.op.NativePageSize, r.op.PageSize)...)
+	data, code := e.aws(ctx, t, append(args, "--query", Projection(r.op, r.fields))...)
 	if code != "" {
 		return nil, false, code
 	}
@@ -125,15 +162,18 @@ func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report
 	if !ok {
 		return nil, false, "invalid_response"
 	}
-	// The service does not promise an order. Sort so budgets keep the same prefix.
-	key := r.op.Key().Name
-	slices.SortStableFunc(out, func(a, b report.Record) int {
-		return strings.Compare(a.Get(key).(string), b.Get(key).(string))
-	})
-	if len(out) > sourceLimit { // only an unpaged operation can get here
-		return out[:sourceLimit], true, ""
-	}
 	return out, *reply.More, ""
+}
+
+func paging(unpaged, native bool, size int) []string {
+	if unpaged {
+		return nil
+	}
+	args := []string{"--max-items", strconv.Itoa(sourceLimit)}
+	if !native {
+		args = append(args, "--page-size", strconv.Itoa(cmp.Or(size, 100)))
+	}
+	return args
 }
 
 func owner(v any) string {

@@ -21,6 +21,14 @@ func TestCatalogIsReadOnlyAndConsistent(t *testing.T) {
 			t.Errorf("%s: unexpected command, action or duplicate", op.Name())
 		}
 		names[op.Name()], nodes[op.Node] = true, true
+		for _, s := range op.Steps {
+			if !command.MatchString(s.Command) || !action.MatchString(s.Action) || !regexp.MustCompile(`^--[a-z-]+$`).MatchString(s.Flag) {
+				t.Errorf("%s: unexpected step %s", op.Name(), s.Command)
+			}
+			if _, err := jmespath.Compile(s.Items); err != nil {
+				t.Errorf("%s %s: %v", op.Name(), s.Command, err)
+			}
+		}
 	}
 	for i := range Ops {
 		op := &Ops[i]
@@ -91,6 +99,13 @@ func TestCheck(t *testing.T) {
 		{Field{Kind: Domain}, `"example.com; rm"`, ""},
 		{Field{Kind: ELBName, List: true}, `["arn:aws:elasticloadbalancing:us-east-1:111111111111:loadbalancer/app/web/50dc6c495c0c9188"]`, `["web"]`},
 		{Field{Kind: ELBName, List: true}, `["arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/api/50dc6c495c0c9188"]`, `["api"]`},
+		// A service or node group name is only unique inside its cluster.
+		{Field{Kind: ARNName}, `"arn:aws:ecs:us-east-1:111111111111:service/shop/cart"`, `"shop/cart"`},
+		{Field{Kind: ARNName}, `"arn:aws:ecs:us-east-1:111111111111:service/cart"`, `"cart"`},
+		{Field{Kind: ARNName}, `"arn:aws:ecs:us-east-1:111111111111:cluster/shop"`, `"shop"`},
+		{Field{Kind: ARNName}, `"arn:aws-cn:eks:cn-north-1:111111111111:nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"`, `"platform/general"`},
+		{Field{Kind: ARNName}, `"arn:aws:ecs:us-east-1:111111111111:service/shop/cart/x"`, ""},
+		{Field{Kind: ARNName}, `"arn:aws:ecs:us-east-1:111111111111:task-definition/cart:7"`, ""},
 		{Field{Kind: ELBName, List: true}, `["arn:aws:iam::111111111111:role/app/web/50"]`, ""},
 		{Field{Kind: ID, List: true, Comma: true, Ref: "subnet"}, `"subnet-0000000b, subnet-0000000a"`, `["subnet-0000000a","subnet-0000000b"]`},
 		{Field{Kind: ID, List: true, Comma: true, Ref: "subnet"}, `""`, `[]`},
@@ -183,6 +198,29 @@ func TestPolicyDeniesLambdaVariables(t *testing.T) {
 		data, err := Policy([]*Op{Find(name)}, []string{"us-east-1"})
 		if err != nil || strings.Contains(string(data), deny) != want {
 			t.Errorf("%s: %s", name, data)
+		}
+	}
+}
+
+func TestStepArguments(t *testing.T) {
+	arn, name := &Step{ARN: true}, &Step{}
+	for v, want := range map[any]bool{"arn:aws:ecs:us-east-1:111111111111:cluster/shop": true, "shop": false, "--endpoint-url": false, "arn:aws:ecs:us-east-1:111111111111:cluster/a b": false, nil: false, 7: false} {
+		if _, ok := arn.Argument(v); ok != want {
+			t.Errorf("ARN %v: %v", v, ok)
+		}
+	}
+	for v, want := range map[any]bool{"platform": true, "-platform": false, "--profile": false, "": false, "a b": false, "file://x": false, "@x": false, nil: false} {
+		if _, ok := name.Argument(v); ok != want {
+			t.Errorf("name %v: %v", v, ok)
+		}
+	}
+}
+
+func TestPolicyCoversEveryStep(t *testing.T) {
+	data, err := Policy([]*Op{Find("ecs describe-services")}, nil)
+	for _, action := range []string{"ecs:DescribeServices", "ecs:ListClusters", "ecs:ListServices"} {
+		if err != nil || !strings.Contains(string(data), action) {
+			t.Error(action, "missing", err)
 		}
 	}
 }

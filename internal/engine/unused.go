@@ -34,10 +34,11 @@ var unusedRules = []unusedRule{
 	{node: "volume", name: "name", why: "not attached to an instance", idle: empty("attached_instance_ids")},
 	{node: "elastic_ip", name: "public_ip", why: "not associated", idle: is("associated", false)},
 	{node: "nat_gateway", name: "name", why: "no route table uses it", idle: is("state", "available"), references: true},
-	{node: "load_balancer", why: "no target group", references: true},
-	{node: "target_group", why: "no load balancer or Auto Scaling group", idle: empty("load_balancer_names"), references: true},
+	{node: "load_balancer", why: "no listener", references: true},
+	{node: "target_group", why: "no load balancer, Auto Scaling group or ECS service", idle: empty("load_balancer_names"), references: true},
 	{node: "network_interface", why: "not attached", idle: is("status", "available")},
 	{node: "internet_gateway", name: "name", why: "not attached to a VPC", idle: empty("vpc_ids")},
+	{node: "certificate", name: "domain_name", why: "AWS reports it as not in use", idle: is("in_use", false)},
 	// AWS creates a default group in every VPC and does not let anyone delete it.
 	{node: "security_group", name: "group_name", why: "no resource or other group refers to it", references: true,
 		idle: func(r report.Record) bool { return r.Get("group_name") != "default" }},

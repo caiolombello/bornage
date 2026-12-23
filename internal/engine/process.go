@@ -93,9 +93,11 @@ func classify(stderr string) string {
 		code  string
 		marks []string
 	}{
+		{"unsupported_tool", []string{"unknown options:", "argument operation: invalid choice", "argument command: invalid choice"}},
 		{"session_expired", []string{"expiredtoken", "token has expired", "sso session", "error loading sso token", "requestexpired", "aws sso login"}},
 		{"access_denied", []string{"unauthorizedoperation", "accessdenied", "not authorized to perform", "authorizationerror"}},
 		{"throttled", []string{"throttling", "requestlimitexceeded", "toomanyrequests", "rate exceeded"}},
+		{"gone", []string{"clusternotfound", "servicenotfound", "loadbalancernotfound", "listenernotfound", "(resourcenotfoundexception)"}},
 		{"profile_not_found", []string{"config profile"}},
 		{"credentials_missing", []string{"unable to locate credentials", "no credential providers", "partial credentials"}},
 		{"credentials_rejected", []string{"invalidclienttokenid", "unrecognizedclient", "signaturedoesnotmatch", "authfailure"}},

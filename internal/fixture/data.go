@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -237,6 +239,52 @@ func Response(a Account, operation string) any {
 			obj{"LoadBalancerArn": arn("elasticloadbalancing", "loadbalancer/net/ingest/60dc6c495c0c9188"), "LoadBalancerName": "ingest",
 				"Type": "network", "Scheme": "internal", "State": obj{"Code": "active"}, "CreatedTime": stamp(9), "VpcId": vpc, "AvailabilityZones": zones},
 		}}
+	case "elbv2 describe-listeners":
+		balancer := arn("elasticloadbalancing", "loadbalancer/app/storefront/50dc6c495c0c9188")
+		group := arn("elasticloadbalancing", "targetgroup/checkout-web/73e2d6bc24d8a067")
+		return obj{"Listeners": list{
+			obj{"ListenerArn": arn("elasticloadbalancing", "listener/app/storefront/50dc6c495c0c9188/f2f7dc8efc522ab2"), "LoadBalancerArn": balancer, "Port": 443, "Protocol": "HTTPS", "SslPolicy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+				"Certificates": list{obj{"CertificateArn": arn("acm", "certificate/00000000-0000-4000-8000-000000000001")}},
+				"DefaultActions": list{obj{"Type": "authenticate-oidc", "Order": 1, "AuthenticateOidcConfig": obj{"ClientId": Secret, "ClientSecret": Secret}},
+					obj{"Type": "forward", "Order": 2, "TargetGroupArn": group, "ForwardConfig": obj{"TargetGroups": list{obj{"TargetGroupArn": group, "Weight": 1}}}}}},
+			obj{"ListenerArn": arn("elasticloadbalancing", "listener/app/storefront/50dc6c495c0c9188/a1f7dc8efc522ab2"), "LoadBalancerArn": balancer, "Port": 80, "Protocol": "HTTP",
+				"DefaultActions": list{obj{"Type": "redirect", "RedirectConfig": obj{"Protocol": "HTTPS", "Port": "443", "StatusCode": "HTTP_301"}}}},
+		}}
+	case "ecs list-clusters":
+		return obj{"clusterArns": list{arn("ecs", "cluster/shop"), arn("ecs", "cluster/batch")}}
+	case "ecs list-services":
+		return obj{"serviceArns": list{arn("ecs", "service/shop/cart"), arn("ecs", "service/shop/search"), arn("ecs", "service/batch/cart")}}
+	case "ecs describe-clusters":
+		cluster := func(name string, services, tasks int) obj {
+			return obj{"clusterArn": arn("ecs", "cluster/"+name), "clusterName": name, "status": "ACTIVE", "activeServicesCount": services, "runningTasksCount": tasks, "pendingTasksCount": 0,
+				"registeredContainerInstancesCount": 0, "configuration": obj{"executeCommandConfiguration": obj{"kmsKeyId": Secret}}}
+		}
+		return obj{"clusters": list{cluster("batch", 1, 0), cluster("shop", 2, 5)}, "failures": list{}}
+	case "ecs describe-services":
+		service := func(cluster, name string, desired int, groups list) obj {
+			return obj{"serviceArn": arn("ecs", "service/"+cluster+"/"+name), "serviceName": name, "clusterArn": arn("ecs", "cluster/"+cluster), "status": "ACTIVE", "desiredCount": desired, "runningCount": desired, "pendingCount": 0,
+				"launchType": "FARGATE", "schedulingStrategy": "REPLICA", "taskDefinition": arn("ecs", "task-definition/"+name+":7"), "createdAt": "2026-03-05T09:00:00.123000-03:00", "loadBalancers": groups,
+				"events": list{obj{"message": Secret}}, "networkConfiguration": obj{"awsvpcConfiguration": obj{"subnets": ids("subnet-", "app-a", "app-b"), "securityGroups": ids("sg-", "app"), "assignPublicIp": "DISABLED"}}}
+		}
+		return obj{"services": list{
+			service("shop", "cart", 3, list{obj{"targetGroupArn": arn("elasticloadbalancing", "targetgroup/checkout-web/73e2d6bc24d8a067"), "containerName": Secret, "containerPort": 8080}}),
+			service("shop", "search", 2, list{}), service("batch", "cart", 0, list{}),
+		}, "failures": list{}}
+	case "eks list-clusters":
+		return obj{"clusters": list{"platform"}}
+	case "eks list-nodegroups":
+		return obj{"nodegroups": list{"general"}}
+	case "eks describe-cluster":
+		return obj{"cluster": obj{"name": "platform", "arn": arn("eks", "cluster/platform"), "status": "ACTIVE", "version": "1.34", "createdAt": "2026-03-06T09:00:00.123000-03:00", "endpoint": Secret,
+			"certificateAuthority": obj{"data": Secret}, "resourcesVpcConfig": obj{"vpcId": vpc, "subnetIds": ids("subnet-", "app-a", "app-b"), "securityGroupIds": ids("sg-", "app"), "clusterSecurityGroupId": id("sg-", "app"),
+				"endpointPublicAccess": true, "endpointPrivateAccess": true, "publicAccessCidrs": list{"0.0.0.0/0"}}}}
+	case "eks describe-nodegroup":
+		return obj{"nodegroup": obj{"nodegroupName": "general", "nodegroupArn": arn("eks", "nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"), "clusterName": "platform", "status": "ACTIVE", "version": "1.34",
+			"capacityType": "ON_DEMAND", "createdAt": "2026-03-06T09:20:00.123000-03:00", "scalingConfig": obj{"minSize": 2, "maxSize": 10, "desiredSize": 3}, "instanceTypes": list{"m7g.large"}, "subnets": ids("subnet-", "app-a", "app-b"),
+			"labels": obj{"note": Secret}, "resources": obj{"autoScalingGroups": list{obj{"name": "worker"}}}}}
+	case "s3api list-buckets":
+		return obj{"Buckets": list{obj{"Name": "shop-assets." + a.Region, "CreationDate": stamp(1), "BucketRegion": a.Region}, obj{"Name": "shop-logs-" + a.ID, "CreationDate": stamp(-90), "BucketRegion": a.Region}},
+			"Owner": obj{"ID": Secret}}
 	case "autoscaling describe-auto-scaling-groups":
 		group := func(name string, from, to int) obj {
 			members := list{}
@@ -299,6 +347,61 @@ func Response(a Account, operation string) any {
 		}}
 	}
 	return nil
+}
+
+// Narrow keeps the items a call asked for by name, as AWS does. The parent of
+// a service or a node group is part of its ARN.
+func Narrow(v any, flags map[string][]string) any {
+	response, ok := v.(obj)
+	if !ok || len(flags) == 0 {
+		return v
+	}
+	out := obj{}
+	for name, value := range response {
+		items, ok := value.(list)
+		if !ok {
+			out[name] = value
+			continue
+		}
+		kept := list{}
+		for _, item := range items {
+			if belongs(item, flags) {
+				kept = append(kept, item)
+			}
+		}
+		out[name] = kept
+	}
+	return out
+}
+
+func belongs(item any, flags map[string][]string) bool {
+	field := func(name string) string {
+		if s, ok := item.(string); ok {
+			return s
+		}
+		s, _ := item.(obj)[name].(string)
+		return s
+	}
+	for flag, want := range flags {
+		var ok bool
+		switch flag {
+		case "--load-balancer-arn":
+			ok = slices.Contains(want, field("LoadBalancerArn"))
+		case "--clusters":
+			ok = slices.Contains(want, field("clusterArn"))
+		case "--services":
+			ok = slices.Contains(want, field("serviceArn"))
+		case "--cluster":
+			_, name, _ := strings.Cut(want[0], ":cluster/")
+			ok = strings.Contains(field("serviceArn"), ":service/"+name+"/")
+		default: // the synthetic estate has one EKS cluster with one node group
+			ok = true
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // Normalize round-trips a value through JSON, so expression engines see the

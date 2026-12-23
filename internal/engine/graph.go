@@ -31,7 +31,7 @@ type graph struct {
 var graphExtra = map[string][]string{
 	"volume": {"name"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id"},
 	"security_group": {"group_name", "owner_id"}, "internet_gateway": {"name", "owner_id"},
-	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"},
+	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"}, "certificate": {"domain_name", "in_use"},
 }
 
 // graphFields returns the key, every reference and the extra fields.
@@ -53,7 +53,8 @@ func refers(op *catalog.Op, to string) bool {
 func graphOps() []*catalog.Op {
 	var ops []*catalog.Op
 	for i := range catalog.Ops {
-		if op := &catalog.Ops[i]; refers(op, "") || catalog.Prefix(op.Node) != "" {
+		op := &catalog.Ops[i]
+		if refers(op, "") || slices.ContainsFunc(catalog.Ops, func(o catalog.Op) bool { return refers(&o, op.Node) }) {
 			ops = append(ops, op)
 		}
 	}

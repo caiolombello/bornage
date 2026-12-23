@@ -17,7 +17,7 @@ type Trace struct {
 	Types []string // only list these, and all of them
 }
 
-var traceInput = regexp.MustCompile(`^(?:([a-z_]{2,24})/)?([A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,127})$`)
+var traceInput = regexp.MustCompile(`^(?:([a-z_]{2,24})/)?([A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,255})$`)
 
 // TraceTypes returns the resource types a trace can list.
 func TraceTypes() []string {

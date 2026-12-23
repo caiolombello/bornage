@@ -4,11 +4,12 @@ import "github.com/caiolombello/bornage/internal/report"
 
 var problems = map[string]report.Problem{
 	"missing_tool":          {Hint: "install the adapter and make it available on PATH"},
-	"unsupported_tool":      {Hint: "AWS CLI v2 is required"},
+	"unsupported_tool":      {Hint: "a recent AWS CLI v2 is required"},
 	"invalid_home":          {Hint: "HOME must be an absolute path"},
 	"session_expired":       {Hint: "sign in again for this profile outside bornage, then retry", Retryable: true},
 	"access_denied":         {Hint: "the role lacks this read action, compare it with: bornage policy"},
 	"throttled":             {Hint: "AWS is limiting requests, wait and use fewer targets", Retryable: true},
+	"gone":                  {Hint: "the resource disappeared during the read, run it again", Retryable: true},
 	"profile_not_found":     {Hint: "the profile in the bornage config does not exist in the AWS config"},
 	"credentials_missing":   {Hint: "the profile has no usable credentials, sign in outside bornage"},
 	"credentials_rejected":  {Hint: "AWS rejected these credentials, check the profile outside bornage"},

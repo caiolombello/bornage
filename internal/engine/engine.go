@@ -58,6 +58,7 @@ type Engine struct {
 	caller  string // "cli" or "mcp", recorded in the audit log
 	Workers int
 	Timeout time.Duration
+	slots   chan struct{} // one per running AWS CLI process
 }
 
 func New(cfg *config.Config, run Runner, caller string) *Engine {
@@ -68,6 +69,7 @@ func (e *Engine) limits() error {
 	if e.Workers < 1 || e.Workers > 8 || e.Timeout <= 0 || e.Timeout > 5*time.Minute {
 		return ErrLimits
 	}
+	e.slots = make(chan struct{}, e.Workers)
 	return nil
 }
 
@@ -282,7 +284,7 @@ func Operations(name string) (report.Report, error) {
 			if op.Table != "" {
 				table = op.Table
 			}
-			res.Records = append(res.Records, report.Record{{Name: "operation", Value: op.Name()}, {Name: "sql_table", Value: table}, {Name: "iam_action", Value: op.Action}})
+			res.Records = append(res.Records, report.Record{{Name: "operation", Value: op.Name()}, {Name: "sql_table", Value: table}, {Name: "iam_action", Value: strings.Join(slices.Compact(op.Actions()), ", ")}})
 		}
 		if len(res.Records) == 0 {
 			return report.Report{}, ErrOperation
