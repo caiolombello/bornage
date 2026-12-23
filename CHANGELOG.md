@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 2026-12-23
 
 - `bornage unused` lists volumes, Elastic IPs, gateways, load balancers, target groups, network interfaces and security groups that nothing uses. It says what it cannot see, and names the types it could not judge
 - `trace` starts with the route to the internet: subnet, route table, gateway and public address
@@ -12,6 +12,7 @@
 - The MCP server names the Region of each target when a client connects, and has a `bornage_unused` tool
 - Eight AWS CLI processes at a time instead of four, which makes a live `trace` about 30% faster
 - Downloads are now reproducible down to the archive
+- [Agent evaluation](docs/agent-evaluation.md) repeated with 24 questions, over MCP too, and against 0.2.0. A shorter agent skill that tells the agent to stay on its target
 
 ## 0.2.0 2026-12-22
 
