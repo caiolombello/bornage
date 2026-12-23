@@ -223,6 +223,11 @@ func TestCallsForClusters(t *testing.T) {
 		{"bornage_trace", `{"cluster":"platform","id":"deployment/shop/web"}`, `"id":"storefront-web"`},
 		{"bornage_trace", `{"target":"lab-east","id":"orders"}`, `"via":"security_group_ids"`},
 		{"bornage_exposed", `{"clusters":["platform"],"types":["kube_admin"]}`, `"cluster_access":"full"`},
+		{"bornage_vulnerable", `{"clusters":["platform"]}`, `not_verified`},
+		{"bornage_vulnerable", `{"clusters":["platform"],"scan":true}`, `Trivy 0.77.0 used its database`},
+		{"bornage_vulnerable", `{"clusters":["platform"],"about":"CVE-2026-4444"}`, `"fixed_in":"0:8.11.1-4.amzn2023"`},
+		{"bornage_vulnerable", `{"clusters":["wrong-uid","platform"]}`, `"cluster_mismatch"`},
+		{"bornage_outdated", `{"targets":["lab-east"],"types":["eks_addon"]}`, `"default_version":"v1.12.10-eksbuild.1"`},
 		{"bornage_exposed", `{"targets":["lab-east"],"types":["bucket"]}`, `"why":"public through bucket policy"`},
 	} {
 		if got, failed := call(t, cs, tc.tool, tc.args); failed || !strings.Contains(got, tc.want) {
@@ -242,6 +247,12 @@ func TestCallsForClusters(t *testing.T) {
 		{"bornage_exposed", `{"clusters":["platform"],"targets":["lab-east"]}`},
 		{"bornage_exposed", `{"clusters":["platform"],"types":["bucket"]}`},
 		{"bornage_exposed", `{}`},
+		{"bornage_vulnerable", `{}`},
+		{"bornage_vulnerable", `{"clusters":["plain"]}`},
+		{"bornage_vulnerable", `{"clusters":["platform"],"about":"--privileged"}`},
+		{"bornage_vulnerable", `{"clusters":["platform"],"image":"nginx"}`},
+		{"bornage_outdated", `{"targets":["demo-west"]}`},
+		{"bornage_outdated", `{"targets":["lab-east"],"types":["bucket"]}`},
 	} {
 		if got, failed := call(t, cs, tc[0], tc[1]); !failed {
 			t.Errorf("%s accepted %s: %s", tc[0], tc[1], got)

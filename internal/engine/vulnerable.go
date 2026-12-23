@@ -268,24 +268,21 @@ func (e *Engine) fromOperator(ctx context.Context, k config.Cluster, images []*u
 		if i.Path == "" {
 			continue
 		}
-		for _, r := range reports {
-			by := "digest"
-			switch {
-			case r.Image.Path == "":
-				continue
-			case i.Digest != "" && i.Digest == r.Image.Digest:
-			case r.Image.Tagged() != i.Tagged():
-				continue
-			case i.Digest != "" && r.Image.Digest != "":
-				// The tag moved between the report and the pod.
-				i.verdict = verdict{source: "trivy_operator", why: "report_for_another_digest"}
-				continue
-			default:
-				by = "tag"
-			}
+		by := "digest"
+		at := slices.IndexFunc(reports, func(r catalog.Report) bool { return i.Digest != "" && i.Digest == r.Image.Digest })
+		if at < 0 {
+			by = "tag"
+			at = slices.IndexFunc(reports, func(r catalog.Report) bool {
+				return r.Image.Path != "" && r.Image.Tagged() == i.Tagged() && (i.Digest == "" || r.Image.Digest == "")
+			})
+		}
+		if at >= 0 {
+			r := reports[at]
 			i.verdict = verdict{source: "trivy_operator", by: by, at: r.At, ended: r.Ended, found: r.Vulnerabilities, fixes: true}.
 				clean(e, r.OS != "", false)
-			break
+		} else if slices.ContainsFunc(reports, func(r catalog.Report) bool { return r.Image.Path != "" && r.Image.Tagged() == i.Tagged() }) {
+			// The tag moved between the report and the pod.
+			i.verdict = verdict{source: "trivy_operator", why: "report_for_another_digest"}
 		}
 	}
 	return source
@@ -315,7 +312,7 @@ func summary(res *report.Result, images []*usedImage) {
 	})
 	for _, status := range order {
 		if byStatus[status] > 0 {
-			res.ByType = append(res.ByType, report.Record{{Name: "status", Value: status}, {Name: "count", Value: byStatus[status]}})
+			res.ByType = append(res.ByType, report.Record{{Name: "type", Value: imageType}, {Name: "status", Value: status}, {Name: "count", Value: byStatus[status]}})
 		}
 	}
 	for _, l := range lines {
@@ -409,7 +406,7 @@ func detail(res *report.Result, images []*usedImage, about string) {
 	}
 	for _, s := range catalog.Severities {
 		if count[s] > 0 {
-			res.ByType = append(res.ByType, report.Record{{Name: "severity", Value: s}, {Name: "count", Value: count[s]}})
+			res.ByType = append(res.ByType, report.Record{{Name: "type", Value: "vulnerability"}, {Name: "severity", Value: s}, {Name: "count", Value: count[s]}})
 		}
 	}
 	res.Matched = len(res.Records)
@@ -464,6 +461,9 @@ func imageNotes(images []*usedImage, in Vulnerable, scanner string) string {
 	}
 	if has(func(v verdict) bool { return v.cut }) {
 		notes = append(notes, "Some findings were left out, so counts are a minimum.")
+	}
+	if has(func(v verdict) bool { counts, _ := v.counts(); return counts["unknown"] > 0 }) {
+		notes = append(notes, "Unknown means that the source gives no severity, not that it is low.")
 	}
 	if scanner != "" {
 		notes = append(notes, scanner)

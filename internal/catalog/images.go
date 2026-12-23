@@ -257,7 +257,7 @@ var Lookups = []Op{
 			{Name: "id", Path: "packageVulnerabilityDetails.vulnerabilityId", Kind: Label},
 			{Name: "severity", Path: "severity", Kind: Slug},
 			{Name: "status", Path: "status", Kind: Slug},
-			{Name: "packages", Path: "packageVulnerabilityDetails.vulnerablePackages[].join('|',[not_null(name,''),not_null(version,''),not_null(release,''),not_null(fixedInVersion,'')])", Kind: Text, List: true},
+			{Name: "packages", Path: "packageVulnerabilityDetails.vulnerablePackages[].join('|',[not_null(name,''),not_null(version,''),not_null(release,''),not_null(fixedInVersion,'')])", Kind: Software, List: true},
 		},
 	},
 	{
@@ -267,8 +267,8 @@ var Lookups = []Op{
 		Fields: []Field{
 			{Name: "id", Path: "name", Kind: Label},
 			{Name: "severity", Path: "severity", Kind: Slug},
-			{Name: "package", Path: "attributes[?key=='package_name'].value|[0]", Kind: Text},
-			{Name: "installed", Path: "attributes[?key=='package_version'].value|[0]", Kind: Text},
+			{Name: "package", Path: "attributes[?key=='package_name'].value|[0]", Kind: Software},
+			{Name: "installed", Path: "attributes[?key=='package_version'].value|[0]", Kind: Software},
 		},
 	},
 	{

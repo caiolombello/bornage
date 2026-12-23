@@ -31,6 +31,7 @@ const (
 	ReasonTime // arrives as a reason such as "User initiated (2026-01-02 03:04:05 GMT)", leaves as the time in it
 	Amount     // a number of any precision, leaves with two decimals
 	APIPath    // a path of the Kubernetes API, withheld when it leaves the safe alphabet
+	Software   // packages and versions, which use more signs than other text
 	Label      // a name in a cluster, or an image, withheld when it leaves the safe alphabet
 )
 
@@ -43,6 +44,7 @@ var (
 	slugPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,139}$`)
 	textPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/@+=-]{0,127}$`)
 	labelPattern   = regexp.MustCompile(`^(?:\*\.)?[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,511}$`)
+	softPattern    = regexp.MustCompile(`^[A-Za-z0-9@|][A-Za-z0-9 ._:/@+~=<>,^|-]{0,1000}$`)
 	pathPattern    = regexp.MustCompile(`^/[A-Za-z0-9._:/{}=-]{1,511}$`)
 	arnPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[A-Za-z0-9._:/@+=,-]{1,512}$`) // a bucket ARN has no account
 	domainPattern  = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63}){0,10}$`)
@@ -154,6 +156,11 @@ func (f *Field) scalar(v any) (any, bool) {
 		return s, true
 	case Label:
 		if !labelPattern.MatchString(s) {
+			return Withheld, true
+		}
+		return s, true
+	case Software:
+		if !softPattern.MatchString(s) {
 			return Withheld, true
 		}
 		return s, true

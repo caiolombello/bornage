@@ -289,6 +289,9 @@ func trivy(args []string) {
 		fail(1, "Fatal error unexpected arguments")
 	}
 	private := strings.HasPrefix(args[13], fixture.Registry)
+	if private && os.Getenv("AWS_PROFILE") == "" && os.Getenv("AWS_CONFIG_FILE") == os.DevNull {
+		fail(1, "FATAL Fatal error remote error: GET https://"+fixture.Secret+": unexpected status code 401 Unauthorized: Not Authorized")
+	}
 	if (os.Getenv("AWS_PROFILE") == "lab") != private || (os.Getenv("AWS_CONFIG_FILE") == os.DevNull) == private {
 		fail(1, "Fatal error signed in with the wrong profile")
 	}

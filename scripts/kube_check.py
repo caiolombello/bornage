@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -97,6 +98,26 @@ def manifests(pause):
     return json.dumps({"apiVersion": "v1", "kind": "List", "items": out})
 
 
+REPORTS = "vulnerabilityreports.aquasecurity.github.io"
+CRD = {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": REPORTS}, "spec": {
+    "group": "aquasecurity.github.io", "scope": "Namespaced", "names": {"kind": "VulnerabilityReport", "plural": "vulnerabilityreports", "singular": "vulnerabilityreport"},
+    "versions": [{"name": "v1alpha1", "served": True, "storage": True, "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]}}
+
+
+def reports():
+    """What the Trivy Operator writes, for more images than fit on a page."""
+    def report(name, server, repository, tag, *found):
+        count = lambda s: sum(f["severity"] == s for f in found)
+        return {"apiVersion": "aquasecurity.github.io/v1alpha1", "kind": "VulnerabilityReport", "metadata": {"name": name, "namespace": "data", "annotations": {"note": MARKER}},
+                "report": {"updateTimestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "scanner": {"name": "Trivy", "vendor": "Aqua Security", "version": "0.77.0"},
+                           "registry": {"server": server}, "artifact": {"repository": repository, "tag": tag}, "os": {"family": "debian", "name": "12.9"}, "vulnerabilities": list(found),
+                           "summary": {"criticalCount": count("CRITICAL"), "highCount": count("HIGH"), "mediumCount": count("MEDIUM"), "lowCount": count("LOW"), "unknownCount": 0, "noneCount": 0}}}
+    hole = lambda name, severity, fixed: {"vulnerabilityID": name, "severity": severity, "resource": "openssl", "installedVersion": "1:3.0~deb12u1", "fixedVersion": fixed, "title": MARKER,
+                                          "description": MARKER, "primaryLink": MARKER, "links": [], "lastModifiedDate": "", "publishedDate": "", "target": ""}
+    out = [report("check-deployer", "example.invalid", "tools/deployer", "latest", hole("CVE-2026-1", "CRITICAL", "3.1"), hole("CVE-2026-2", "HIGH", "")), report("check-setup", "example.invalid:5000", "setup", "latest")]
+    return json.dumps({"apiVersion": "v1", "kind": "List", "items": out + [report(f"check-{i:02}", "example.invalid", f"many/{i}", "1") for i in range(45)]})
+
+
 # What bornage should say, worked out from the objects alone.
 
 def ident(o):
@@ -129,6 +150,20 @@ def pod_facts(o, kind):
             "service_account": o["metadata"]["namespace"] + "/" + s.get("serviceAccountName", "default"), "mounts_token": True if by_hand else s.get("automountServiceAccountToken")}
 
 
+def running(o):
+    """Each image with the digest the kubelet reports, when it is of the same repository."""
+    def repository(ref):
+        name = ref.split("@")[0]
+        return name if ":" not in name.split("/")[-1] else name.rsplit(":", 1)[0]
+    ids = {c["name"]: c["imageID"] for k in ("containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses") for c in o["status"].get(k, [])}
+    out = []
+    for c in [c for k in ("containers", "initContainers", "ephemeralContainers") for c in o["spec"].get(k, [])]:
+        pulled = ids.get(c["name"], "")
+        same = "@sha256:" in pulled and "@" not in c["image"] and repository(pulled) == repository(c["image"])
+        out.append(c["image"] + "@" + pulled.split("@")[1] if same else c["image"])
+    return sorted(set(out))
+
+
 def owner(o, rs):
     for r in o["metadata"].get("ownerReferences", []):
         if r.get("controller") and r["kind"] != "Node":
@@ -158,7 +193,13 @@ def expected(kind, o, rs):
     if kind == "jobs":
         row["workload"] = owner(o, rs)
     if kind == "pods":
-        row.update(phase=t["phase"], workload=owner(o, rs), node=s.get("nodeName"), restarts=sum(c["restartCount"] for c in t.get("containerStatuses", [])))
+        row.update(running_images=running(o), phase=t["phase"], workload=owner(o, rs), node=s.get("nodeName"), restarts=sum(c["restartCount"] for c in t.get("containerStatuses", [])))
+    if kind == "vulnerabilityreports":
+        r = o["report"]
+        a, n = r["artifact"], r["summary"]
+        row = {"name": row["name"], "namespace": m["namespace"], "image": r["registry"]["server"] + "/" + a["repository"] + (":" + a["tag"] if a.get("tag") else "") + ("@" + a["digest"] if a.get("digest") else ""),
+               "critical": n["criticalCount"], "high": n["highCount"], "medium": n["mediumCount"], "low": n["lowCount"], "unknown": n["unknownCount"], "os_ended": r["os"].get("eosl", False),
+               "os": " ".join(v for v in (r["os"].get("family"), r["os"].get("name")) if v) or None, "scanner_version": r["scanner"]["version"], "scanned_at": r["updateTimestamp"]}
     if kind == "namespaces":
         row.update(status=t["phase"], pod_security=m["labels"].get("pod-security.kubernetes.io/enforce"))
     if kind == "nodes":
@@ -222,6 +263,10 @@ def check(home, admin, binary, context):
     pause = next(n for i in images for n in i["names"] if n.startswith(PAUSE + ":"))
     run(*kubectl, "apply", "--server-side", "--force-conflicts", "-f", "-", stdin=run(binary, "policy", "--kubernetes").stdout)
     run(*kubectl, "apply", "--server-side", "--force-conflicts", "-f", "-", stdin=manifests(pause))
+    if run(*kubectl, "get", "crd", REPORTS, fail=False).returncode:  # the Trivy Operator is not there
+        run(*kubectl, "apply", "-f", "-", stdin=json.dumps(CRD))
+        run(*kubectl, "wait", "crd/" + REPORTS, "--for=condition=Established", "--timeout=30s")
+    run(*kubectl, "apply", "--server-side", "--force-conflicts", "-f", "-", stdin=reports())
     # No cloud here gives out addresses, so say it did.
     for kind, thing, address in (("service", "web", {"ip": "203.0.113.80"}), ("service", "limited", {"ip": "203.0.113.81"}), ("ingress", "web", {"hostname": "web.example.invalid"})):
         run(*kubectl, "-n", "shop", "patch", kind, thing, "--subresource=status", "--type=merge", "-p", json.dumps({"status": {"loadBalancer": {"ingress": [address]}}}))
@@ -311,6 +356,17 @@ def check(home, admin, binary, context):
             failures.append(f"exposed should not list {kind} {name}")
     if sorted(found.get("not_checked", [])) != ["kube_ingress", "kube_public_workload"]:  # the host name cannot be judged without AWS
         failures.append(f"not_checked: {found.get('not_checked')}")
+    images = {r["image"]: r for r in bornage("vulnerable", "-c", "real")["records"]}
+    for image, part in {
+        "example.invalid/tools/deployer:latest": {"status": "vulnerable", "critical": 1, "high": 1, "fixable": 1, "source": "trivy_operator", "matched_by": "tag", "used_by": ["deployment/shop/deployer"]},
+        "example.invalid:5000/setup": {"status": "none_known", "critical": 0, "used_by": ["statefulset/data/queue"]},
+        "example.invalid/busybox": {"status": "not_verified", "critical": None, "why": "no_source", "used_by": ["pod/shop/debug"]},
+    }.items():
+        row = images.get(image)
+        if row is None or any(row[k] != v for k, v in part.items()):
+            failures.append(f"vulnerable {image}: {row}")
+    if "example.invalid/shop/old" in images:
+        failures.append("vulnerable lists an image that does not run")
     trace = {(r["direction"], r["type"], r["id"]) for r in bornage("trace", "-c", "real", "deployment/shop/web")["records"]}
     for step in (("referenced_by", "kube_service", "shop/web"), ("referenced_by", "kube_ingress", "shop/web"), ("references", "role", "arn:aws:iam::111111111111:role/shop/web"),
                  ("references", "kube_cluster_role", "cluster-admin")):
@@ -318,7 +374,7 @@ def check(home, admin, binary, context):
             failures.append(f"trace misses {step}")
     if any(MARKER in text for text in printed) or not any("shop/web" in text for text in printed):
         failures.append("a value that must be dropped was printed")
-    print("\n".join(failures) or f"all {len(kinds)} kinds equal, exposed and trace as expected, nothing leaked")
+    print("\n".join(failures) or f"all {len(kinds)} kinds equal, exposed, vulnerable and trace as expected, nothing leaked")
     return bool(failures)
 
 
