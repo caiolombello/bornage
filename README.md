@@ -39,6 +39,12 @@ The script builds bornage and two fake adapters, then runs them with an empty en
 
 ## Install
 
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install caiolombello/tap/bornage
+```
+
 With Go 1.26:
 
 ```sh
@@ -51,7 +57,7 @@ Or download an archive for Linux or macOS from the [releases](https://github.com
 gh attestation verify bornage_*.tar.gz --repo caiolombello/bornage
 ```
 
-The macOS binaries are not notarized, so macOS may block one downloaded with a browser. `go install` avoids that.
+The macOS binaries are not notarized, so macOS may block one downloaded with a browser. Homebrew and `go install` build from source, which avoids that.
 
 ## Set up a real account
 
