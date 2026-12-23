@@ -15,6 +15,7 @@ type Field struct {
 	List     bool     // the value is a list of Kind
 	Comma    bool     // the list arrives as one comma separated string
 	Ref      string   // node type this value points at
+	Part     bool     // the item is a part of Ref, so trace goes from the whole to the part
 	Default  bool     // returned when no fields are requested
 	Volatile bool     // changes on its own, so diff ignores it
 	Enum     []string // accepted filter values, checked before anything runs
@@ -355,7 +356,7 @@ var Ops = []Op{
 			Action: "elasticloadbalancing:DescribeLoadBalancers", NativePageSize: true}},
 		Fields: []Field{
 			{Name: "listener_arn", Path: "ListenerArn", Kind: ARN, Default: true},
-			{Name: "load_balancer_name", Path: "LoadBalancerArn", Kind: ELBName, Ref: "load_balancer", Default: true},
+			{Name: "load_balancer_name", Path: "LoadBalancerArn", Kind: ELBName, Ref: "load_balancer", Part: true, Default: true},
 			{Name: "port", Path: "Port", Kind: Number, Default: true},
 			{Name: "protocol", Path: "Protocol", Kind: Slug, Default: true},
 			{Name: "default_action_types", Path: "DefaultActions[].Type", Kind: Slug, List: true, Default: true},

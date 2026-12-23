@@ -16,7 +16,7 @@ type unusedRule struct {
 	why  string
 	// idle judges the resource by its own fields. nil means it always passes.
 	idle func(report.Record) bool
-	// references also requires that no other resource points at it, so every
+	// references also requires that no other resource points at it or is a part of it, so every
 	// read that could hold such a reference must be complete.
 	references bool
 }
@@ -123,7 +123,7 @@ func (e *Engine) unused(ctx context.Context, t config.Target, ops []*catalog.Op,
 			if owner, shared := row.Get("owner_id").(string); shared && owner != t.Account {
 				continue // its users are in an account this read does not cover
 			}
-			if (r.idle != nil && !r.idle(row)) || (r.references && len(g.in[n]) > 0) {
+			if (r.idle != nil && !r.idle(row)) || (r.references && g.used(n)) {
 				continue
 			}
 			var name any

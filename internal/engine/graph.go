@@ -16,6 +16,7 @@ type node struct{ kind, id string }
 type edge struct {
 	from, to node
 	via      string
+	part     bool // to is a part of from
 }
 
 // graph holds the resources of one target and the references between them.
@@ -77,7 +78,11 @@ func (e *Engine) graph(ctx context.Context, t config.Target, ops []*catalog.Op) 
 			for j := range op.Fields {
 				if f := &op.Fields[j]; f.Ref != "" {
 					for _, id := range texts(row.Get(f.Name)) {
-						g.link(from, node{f.Ref, id}, f.Name)
+						if to := (node{f.Ref, id}); f.Part {
+							g.link(edge{to, from, f.Name, true})
+						} else {
+							g.link(edge{from, to, f.Name, false})
+						}
 					}
 				}
 			}
@@ -103,19 +108,23 @@ func (g *graph) linkMainRouteTables() {
 		vpc, _ := row.Get("vpc_id").(string)
 		table, ok := main[vpc]
 		if ok && !slices.ContainsFunc(g.in[subnet], func(ed edge) bool { return ed.from.kind == "route_table" }) {
-			g.link(table, subnet, "main")
+			g.link(edge{table, subnet, "main", false})
 		}
 	}
 }
 
-func (g *graph) link(from, to node, via string) {
-	if from == to {
+func (g *graph) link(ed edge) {
+	if ed.from == ed.to {
 		return
 	}
-	ed := edge{from, to, via}
-	g.out[from] = append(g.out[from], ed)
-	g.in[to] = append(g.in[to], ed)
-	g.known[to] = true
+	g.out[ed.from] = append(g.out[ed.from], ed)
+	g.in[ed.to] = append(g.in[ed.to], ed)
+	g.known[ed.from], g.known[ed.to] = true, true
+}
+
+// used tells whether anything refers to a resource or is a part of it.
+func (g *graph) used(n node) bool {
+	return len(g.in[n]) > 0 || slices.ContainsFunc(g.out[n], func(ed edge) bool { return ed.part })
 }
 
 // complete tells whether an absence in this read means anything.

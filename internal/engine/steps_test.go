@@ -162,8 +162,8 @@ func TestStepsShareListsAndSlots(t *testing.T) {
 }
 
 func TestTraceCrossesTheNewServices(t *testing.T) {
-	installAndTrace := func(id string, depth int) []string {
-		res := traceLab(t, Trace{ID: id, Depth: depth})
+	trace := func(id string) []string {
+		res := traceLab(t, Trace{ID: id, Depth: 2})
 		var out []string
 		for _, r := range res.Records {
 			out = append(out, fmt.Sprintf("%v %v %v", r.Get("direction"), r.Get("type"), r.Get("id")))
@@ -173,14 +173,16 @@ func TestTraceCrossesTheNewServices(t *testing.T) {
 	cert := "arn:aws:acm:us-east-1:111111111111:certificate/00000000-0000-4000-8000-000000000001"
 	for _, tc := range []struct{ id, want string }{
 		{cert, "referenced_by listener arn:aws:elasticloadbalancing:us-east-1:111111111111:listener/app/storefront/50dc6c495c0c9188/f2f7dc8efc522ab2"},
-		{"load_balancer/storefront", "referenced_by listener arn:aws:elasticloadbalancing:us-east-1:111111111111:listener/app/storefront/50dc6c495c0c9188/a1f7dc8efc522ab2"},
+		{cert, "referenced_by load_balancer storefront"},
+		{"load_balancer/storefront", "references certificate " + cert},
+		{"load_balancer/storefront", "references listener arn:aws:elasticloadbalancing:us-east-1:111111111111:listener/app/storefront/50dc6c495c0c9188/a1f7dc8efc522ab2"},
 		{"target_group/checkout-web", "referenced_by ecs_service shop/cart"},
 		{"ecs_cluster/shop", "referenced_by ecs_service shop/search"},
 		{"eks_cluster/platform", "referenced_by eks_nodegroup platform/general"},
 		{"auto_scaling_group/worker", "referenced_by eks_nodegroup platform/general"},
 		{"ecs_service/shop/cart", "to_internet public_ip 203.0.113.10"},
 	} {
-		if got := installAndTrace(tc.id, 1); !slices.Contains(got, tc.want) {
+		if got := trace(tc.id); !slices.Contains(got, tc.want) {
 			t.Errorf("%s: %v", tc.id, got)
 		}
 	}

@@ -9,7 +9,7 @@ bornage is a read-only AWS inventory CLI and MCP server, for people and for term
 
 *Bornage* is French for marking the limits of a piece of land.
 
-> **Status: early.** Every operation has been compared with real AWS answers in one account, through the AWS CLI and through Steampipe. See [what is left before v1.0](docs/roadmap.md).
+> **Status: early.** Every operation has been compared with real AWS answers in one account. See [what is left before v1.0](docs/roadmap.md).
 
 ```console
 $ bornage trace -t lab-east sg-26709591c03e9cd19

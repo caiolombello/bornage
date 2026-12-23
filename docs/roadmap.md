@@ -2,7 +2,7 @@
 
 ## Before v1.0
 
-The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left, and each needs something the author does not have:
+The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left:
 
 - **A live account read from macOS.** CI on macOS runs the real AWS CLI against a [fake AWS on the same machine](../scripts/cli_check.py), and the author has used the tool on a Mac. The comparison of every field with the raw AWS answers has only run on Linux.
 - **A Region outside the default partition**, such as GovCloud or China. The patterns accept those ARNs, but no live answer has been read.
@@ -10,7 +10,9 @@ The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left
 
 ## Checked so far
 
-TODO-LIVE
+On 2026-12-23 all twenty-five operations returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer with a certificate, databases, an ECS service without tasks, an EKS cluster with an empty node group and a bucket.
+
+On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
 Not planned: commands that change AWS, a way to read every account at once, and compliance rules. [Powerpipe does those](adr/0006-neighbours.md).
 

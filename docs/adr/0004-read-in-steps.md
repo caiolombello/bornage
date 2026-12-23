@@ -40,6 +40,7 @@ That fits the default deadline of 30 seconds for one operation, but not for a `t
 
 ## Consequences
 
+- A listener is a part of its load balancer. `trace` therefore goes from a certificate up to the load balancer, and from a load balancer down to its certificates.
 - A `trace` makes at least five more calls than before, and one more for each load balancer, ECS cluster with services, EKS cluster and node group.
 - Bucket records name no account, so only the identity check ties them to the target. Settings such as public access need several calls per bucket and are not read.
 - ECS task definitions are never read, because they hold environment variables. A service shows only which definition it runs.
