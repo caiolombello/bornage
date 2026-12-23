@@ -143,7 +143,14 @@ type podSpec struct {
 	Init       []container `json:"initContainers"`
 	Ephemeral  []container `json:"ephemeralContainers"`
 	Volumes    []struct {
-		HostPath *struct{} `json:"hostPath"`
+		HostPath  *struct{} `json:"hostPath"`
+		Projected struct {
+			Sources []struct {
+				Token *struct {
+					Audience string `json:"audience"`
+				} `json:"serviceAccountToken"`
+			} `json:"sources"`
+		} `json:"projected"`
 	} `json:"volumes"`
 }
 
@@ -195,6 +202,20 @@ func floating(image string) bool {
 	return !tagged || tag == "latest"
 }
 
+// token tells whether the pod gets credentials for the cluster: true when it
+// has or asks for them, nil when it leaves that to the service account. A token
+// for another audience, such as the one for IAM, does not open the cluster.
+func (s podSpec) token() any {
+	for _, v := range s.Volumes {
+		for _, from := range v.Projected.Sources {
+			if from.Token != nil && from.Token.Audience == "" {
+				return true
+			}
+		}
+	}
+	return truth(s.MountsToken)
+}
+
 // into adds what a pod or the template of one says about itself.
 func (s podSpec) into(row map[string]any, namespace string) map[string]any {
 	var images, moving []string
@@ -210,7 +231,7 @@ func (s podSpec) into(row map[string]any, namespace string) map[string]any {
 	}
 	row["images"], row["floating_images"] = list(images), list(moving)
 	row["service_account"] = namespace + "/" + account
-	row["mounts_token"] = truth(s.MountsToken)
+	row["mounts_token"] = s.token()
 	row["beyond_baseline"] = s.beyondBaseline()
 	return row
 }

@@ -71,8 +71,9 @@ func graphOps() []*catalog.Op {
 }
 
 // TraceOperations returns what trace and unused read, for policy generation.
+// It includes the optional read that a linked cluster adds.
 func TraceOperations() []*catalog.Op {
-	ops := graphOps()
+	ops := append(graphOps(), catalog.Find(podIdentity))
 	for _, op := range unusedOps(unusedRules) {
 		if !slices.Contains(ops, op) {
 			ops = append(ops, op)

@@ -231,7 +231,7 @@ func TestPagesOfACluster(t *testing.T) {
 
 func TestTraceCluster(t *testing.T) {
 	fixturetest.Install(t)
-	e := setup(t, Execute)
+	e := setup(t, covered(t, TraceOperations(), Execute))
 	run := func(cluster, id string, depth int) report.Result {
 		t.Helper()
 		rep, err := e.TraceCluster(t.Context(), clusters(t, e, cluster), Trace{ID: id, Depth: depth})
@@ -302,7 +302,7 @@ func TestTraceCluster(t *testing.T) {
 
 func TestExposedInClusters(t *testing.T) {
 	fixturetest.Install(t)
-	e := setup(t, Execute)
+	e := setup(t, covered(t, ExposedOperations(), Execute))
 	get := func(name string) report.Result {
 		t.Helper()
 		rep, err := e.ExposedInClusters(t.Context(), clusters(t, e, name), nil)
@@ -388,9 +388,26 @@ func (k kubernetes) run(t *testing.T, aws estate) Runner {
 	}
 }
 
+// covered fails on a call to AWS that the printed policy does not allow.
+func covered(t *testing.T, ops []*catalog.Op, run Runner) Runner {
+	allowed := map[string]bool{"sts get-caller-identity": true}
+	for _, op := range ops {
+		allowed[op.Name()] = true
+		for _, step := range op.Steps {
+			allowed[op.Service+" "+step.Command] = true
+		}
+	}
+	return func(ctx context.Context, tool string, a ...string) ([]byte, string) {
+		if at := slices.Index(a, "--no-cli-auto-prompt") + 1; tool == "aws" && !allowed[a[at]+" "+a[at+1]] {
+			t.Errorf("%s %s is not in the policy", a[at], a[at+1])
+		}
+		return run(ctx, tool, a...)
+	}
+}
+
 func dangersIn(t *testing.T, cluster string, k kubernetes, aws estate, types ...string) report.Result {
 	t.Helper()
-	e := setup(t, k.run(t, aws))
+	e := setup(t, covered(t, ExposedOperations(), k.run(t, aws)))
 	rep, err := e.ExposedInClusters(t.Context(), clusters(t, e, cluster), types)
 	if err != nil || rep.Results[0].Error != nil {
 		t.Fatal(err, code(rep.Results[0]))
@@ -563,6 +580,8 @@ func TestPowerOfAServiceAccount(t *testing.T) {
 		"account without a token":                {kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`)}, "no_token"},
 		"pod that asks for it":                   {kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`), "pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":true}`)}, "not_full"},
 		"account that is not listed":             {kubernetes{"serviceaccounts": ""}, nil},
+		"token mounted by hand":                  {kubernetes{"pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":false,"volumes":[{"projected":{"sources":[{"configMap":{}},{"serviceAccountToken":{"path":"t"}}]}}]}`)}, "not_full"},
+		"token for something else":               {kubernetes{"pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":false,"volumes":[{"projected":{"sources":[{"serviceAccountToken":{"audience":"sts.amazonaws.com"}}]}}]}`)}, "no_token"},
 		"accounts denied":                        {kubernetes{"serviceaccounts": "!cluster_denied"}, nil},
 	} {
 		k := kubernetes{"serviceaccounts": named1("shop", "web", "")}
@@ -613,6 +632,22 @@ func TestLoadsJoinTemplatesAndPods(t *testing.T) {
 	}
 }
 
+// The pods of one workload can differ after a change to the service account.
+func TestOnePodWithATokenIsEnough(t *testing.T) {
+	pod := func(name, token string) string {
+		return `{"metadata":{"namespace":"shop","name":"` + name + `","ownerReferences":[{"kind":"StatefulSet","name":"web","controller":true}]},"spec":{"serviceAccountName":"web","hostPID":true` + token + `}}`
+	}
+	const yes, no = `,"automountServiceAccountToken":true`, `,"automountServiceAccountToken":false`
+	for want, tokens := range map[string][][]string{"not_full": {{yes, no}, {no, yes}, {yes, ""}, {"", yes}}, "no_token": {{no, no}, {"", no}, {no, ""}}} {
+		for _, two := range tokens {
+			res := dangersIn(t, "plain", kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`), "pods": pod("web-0", two[0]) + "," + pod("web-1", two[1])}, nil, "kube_privileged_workload")
+			if len(res.Records) != 1 || res.Records[0].Get("cluster_access") != want {
+				t.Errorf("%q: want %s, got %v", two, want, res.Records)
+			}
+		}
+	}
+}
+
 func TestOpenBindings(t *testing.T) {
 	bind := func(name, group string) string {
 		return `{"metadata":{"name":"` + name + `"},"roleRef":{"kind":"ClusterRole","name":"view"},"subjects":[{"kind":"Group","name":"` + group + `"}]}`
@@ -639,6 +674,35 @@ func TestPodIdentityNeedsAConfirmedNode(t *testing.T) {
 		}, "kube_privileged_workload")
 		if res.Records[0].Get("role") != want || strings.Contains(res.Note, "Pod Identity") != (want == nil) {
 			t.Error(tag, res.Records[0], res.Note)
+		}
+	}
+}
+
+// The policy without --optional denies two reads. This is what a linked
+// cluster looks like for most people, so it is neither partial nor silent.
+func TestLinkedClusterWithoutTheOptionalPermissions(t *testing.T) {
+	aws := estate{roleDetails: "!access_denied", "ec2 describe-instances": `{"instance_id":"i-0123456789abcdef0","eks_cluster_name":"platform"}`}
+	run := kubernetes{"nodes": `{"metadata":{"name":"n"},"spec":{"providerID":"aws:///us-east-1a/i-0123456789abcdef0"}}`, "serviceaccounts": named1("shop", "web", ""),
+		"pods": named1("shop", "a", `,"spec":{"nodeName":"n","serviceAccountName":"web","hostPID":true}`)}.run(t, aws)
+	e := setup(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
+		if slices.Contains(a, "eks") && slices.Contains(a, "list-clusters") {
+			return []byte(`{"ids":["platform"],"more":false}`), ""
+		}
+		if slices.Contains(a, "list-pod-identity-associations") {
+			return nil, "access_denied"
+		}
+		return run(ctx, tool, a...)
+	})
+	exposed, err1 := e.ExposedInClusters(t.Context(), clusters(t, e, "platform"), nil)
+	trace, err2 := e.TraceCluster(t.Context(), clusters(t, e, "platform"), Trace{ID: "pod/shop/a", Depth: 3})
+	if err := errors.Join(err1, err2); err != nil {
+		t.Fatal(err)
+	}
+	for _, rep := range []report.Report{exposed, trace} {
+		res := rep.Results[0]
+		if rep.Failed() || res.Error != nil || len(res.Sources) > 0 || len(res.NotChecked) > 0 || len(res.Records) == 0 ||
+			!strings.Contains(res.Note, optionalNotes[podIdentity+" access_denied"]) || !strings.Contains(res.Note, optionalNotes[roleDetails+" access_denied"]) || strings.Contains(res.Note, "left out, because") {
+			t.Errorf("%s: %v %v %v\n%s", rep.Operation, code(res), res.Sources, res.NotChecked, res.Note)
 		}
 	}
 }

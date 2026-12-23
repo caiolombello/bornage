@@ -29,7 +29,7 @@ var problems = map[string]report.Problem{
 	"context_not_found":     {Hint: "the kubeconfig or the context in the bornage config does not exist, or cannot be read"},
 	"cluster_mismatch":      {Hint: "the context leads to another cluster than the one in the bornage config, nothing was read. Compare the uid of its kube-system namespace"},
 	"cluster_denied":        {Hint: "the user of this context may not list this, compare it with: bornage policy --kubernetes"},
-	"cluster_credentials":   {Hint: "the cluster did not accept this context, sign in again outside bornage"},
+	"cluster_credentials":   {Hint: "the cluster did not accept this context, sign in again outside bornage. AWS_PROFILE is not passed on, so for EKS the kubeconfig must name the profile: aws eks update-kubeconfig --profile"},
 	"cluster_certificate":   {Hint: "the certificate of the cluster does not match the kubeconfig"},
 	"cluster_unreachable":   {Hint: "the cluster could not be reached, check network and VPN", Retryable: true},
 	"not_installed":         {Hint: "the cluster does not know this kind of object"},

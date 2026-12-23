@@ -300,7 +300,7 @@ func (s *kubeState) confirmed(g *graph) bool {
 
 // link notes that a claim about Pod Identity is missing.
 func (s *kubeState) doubt(g *graph) string {
-	if _, read := g.sources["pod_identity"]; !read || s.confirmed(g) {
+	if source, read := g.sources["pod_identity"]; !read || source.Error != nil || s.confirmed(g) {
 		return ""
 	}
 	return " Roles from EKS Pod Identity are left out, because no node was found to be an instance of the EKS cluster in the config."
@@ -486,8 +486,8 @@ func (s *kubeState) gather(x *exposure) {
 			l.account, _ = row.Get("service_account").(string)
 			s.byID[id], s.loads = l, append(s.loads, l)
 		}
-		if row.Get("mounts_token") != false { // one pod with a token is enough
-			l.token = row.Get("mounts_token")
+		if token := row.Get("mounts_token"); token == true || (token == nil && l.token == false) { // one pod with a token is enough
+			l.token = token
 		}
 		l.beyond, l.moving = add(l.beyond, texts(row.Get("beyond_baseline"))...), add(l.moving, texts(row.Get("floating_images"))...)
 		return l

@@ -122,10 +122,11 @@ def pod_facts(o, kind):
             risk.add("capabilities")
         if not s.get("hostNetwork") and any(p.get("hostPort") for p in c.get("ports", [])):
             risk.add("host_port")
+    by_hand = any(p.get("serviceAccountToken", {"audience": "-"}).get("audience") is None for v in s.get("volumes", []) for p in v.get("projected", {}).get("sources", []))
     images = sorted({c["image"] for c in boxes})
     loose = [i for i in images if "@" not in i and (":" not in i.split("/")[-1] or i.endswith(":latest"))]
     return {"namespace": o["metadata"]["namespace"], "images": images, "floating_images": loose, "beyond_baseline": sorted(risk),
-            "service_account": o["metadata"]["namespace"] + "/" + s.get("serviceAccountName", "default"), "mounts_token": s.get("automountServiceAccountToken")}
+            "service_account": o["metadata"]["namespace"] + "/" + s.get("serviceAccountName", "default"), "mounts_token": True if by_hand else s.get("automountServiceAccountToken")}
 
 
 def owner(o, rs):

@@ -156,6 +156,12 @@ func TestHandlerChecksTargetsItself(t *testing.T) {
 			t.Errorf("accepted %v", bad)
 		}
 	}
+	s.clusters = []config.Cluster{{Name: "a"}, {Name: "b"}}
+	for _, bad := range [][]string{{"c"}, {"a", "a"}, {"a", "c"}, {""}} {
+		if _, err := s.pickClusters(bad); err != errTarget {
+			t.Errorf("accepted cluster %v", bad)
+		}
+	}
 	if got, err := s.pick([]string{"b", "a"}); err != nil || got[0].Name != "b" {
 		t.Error(got, err)
 	}

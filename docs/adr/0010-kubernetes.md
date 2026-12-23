@@ -43,7 +43,7 @@ What cannot be judged is named in `not_checked`. A load balancer with a host nam
 | `full` | Every verb on every resource, in the whole cluster |
 | `all_secrets` | May read every Secret, which usually leads to the rest |
 | `full_in_namespace` | The first, but only inside a namespace |
-| `no_token` | The pod gets no credentials for the cluster |
+| `no_token` | The pod gets no credentials for the cluster, neither by default nor from a volume |
 | `not_full` | None of these. It can still be a lot, such as creating pods |
 | empty | Not every role or binding could be read |
 
@@ -53,5 +53,5 @@ What cannot be judged is named in `not_checked`. A load balancer with a host nam
 - Two AWS operations were needed, forty-five in total. Classic load balancers, because a Service of type LoadBalancer creates one by default on older clusters, and EKS Pod Identity. The first shares its permission with the operation for the newer load balancers. The second is optional, as in [ADR 0009](0009-roles-stopped-and-idle.md).
 - Names in a cluster belong to whoever may create an object there. One with unusual characters becomes `[withheld]` and does not stop the read.
 - `list` pages through the API server. A cluster with 5,000 pods takes ten requests for them. bornage stops at 10,000 objects of a kind and says so.
-- When a kubeconfig uses `aws eks get-token`, kubectl starts the AWS CLI by itself, with the profile written in the kubeconfig. The UID still decides whether it is the right cluster.
+- When a kubeconfig uses `aws eks get-token`, kubectl starts the AWS CLI by itself, with the profile written in the kubeconfig. The UID still decides whether it is the right cluster. `AWS_PROFILE` is not passed on, so the kubeconfig must name the profile.
 - Known vulnerabilities of the images are not part of this version.

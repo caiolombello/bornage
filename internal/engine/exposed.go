@@ -84,7 +84,7 @@ func (r exposedRule) reads() []string { return slices.Concat(r.needs, r.helps, r
 
 // ExposedOperations returns what exposed reads, for policy generation.
 func ExposedOperations() []*catalog.Op {
-	return named(exposedRules, exposedRule.reads)
+	return append(named(exposedRules, exposedRule.reads), catalog.Find(podIdentity)) // for a linked cluster
 }
 
 func named[R any](rules []R, names func(R) []string) []*catalog.Op {

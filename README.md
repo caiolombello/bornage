@@ -107,7 +107,23 @@ bornage reads any cluster through [kubectl](https://kubernetes.io/docs/tasks/too
 | `target` | Optional target the cluster runs in. Links load balancers, nodes and IAM roles |
 | `eks_cluster` | Optional name of the cluster in EKS. Adds the roles from EKS Pod Identity |
 
-Give bornage its own user. `bornage policy --kubernetes` prints a ClusterRole that may list 19 kinds and nothing else. It does not include Secrets or ConfigMaps. Then check with `bornage doctor --live -c platform`.
+Give bornage its own user. `bornage policy --kubernetes` prints a ClusterRole that may list 19 kinds and nothing else. It does not include Secrets or ConfigMaps. An administrator applies it once and gives it to a group:
+
+```sh
+bornage policy --kubernetes | kubectl --context ADMIN_CONTEXT apply -f -
+kubectl --context ADMIN_CONTEXT create clusterrolebinding bornage-read-only \
+  --clusterrole bornage-read-only --group bornage-readers
+```
+
+In EKS an [access entry](https://docs.aws.amazon.com/eks/latest/userguide/creating-access-entries.html) puts an IAM role into that group. The role of the target will do:
+
+```sh
+aws eks create-access-entry --cluster-name platform --kubernetes-groups bornage-readers \
+  --principal-arn arn:aws:iam::111111111111:role/BornageReadOnly --profile ADMIN_PROFILE --region us-east-1
+aws eks update-kubeconfig --name platform --profile lab --region us-east-1
+```
+
+Keep `--profile` in the last command. It writes the profile into the kubeconfig, and bornage does not pass `AWS_PROFILE` on. Then check with `bornage doctor --live -c platform`.
 
 ```sh
 # Which images run, and how often
