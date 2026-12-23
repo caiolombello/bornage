@@ -266,7 +266,7 @@ func (x *outdated) addons() {
 		}
 		older, comparable := olderAddon(version, o.standard)
 		switch {
-		case o.standard == "" || !comparable:
+		case !comparable: // also when no version is the default
 			unknown = append(unknown, id)
 		case older:
 			add(1, o.standard, "older than the default for Kubernetes "+kubernetes, details)

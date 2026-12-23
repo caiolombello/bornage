@@ -309,7 +309,7 @@ func (e *Engine) scan(ctx context.Context, s *kubeState, i *usedImage) verdict {
 		recognized = slices.ContainsFunc(r.Results, func(p trivyResult) bool { return len(p.Packages) > 0 })
 	}
 	if code != "" {
-		v.found, v.why = nil, code
+		v.why = code
 		return v
 	}
 	v.ended = r.Metadata.OS.Ended

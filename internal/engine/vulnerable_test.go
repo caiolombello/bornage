@@ -124,6 +124,10 @@ func TestVulnerable(t *testing.T) {
 	if err != nil || code(rep.Results[0]) != "not_found" {
 		t.Error(err, rep.Results[0])
 	}
+	rep, err = e.Vulnerable(t.Context(), clusters(t, e, "plain"), Vulnerable{About: "registry.example/shop/web@" + digestA})
+	if err != nil || code(rep.Results[0]) != "not_found" {
+		t.Error("another digest was taken for the one that runs", err)
+	}
 	for _, about := range []string{"--privileged", "a b", "nginx@sha256:1", strings.Repeat("a", 500)} {
 		if _, err := e.Vulnerable(t.Context(), clusters(t, e, "plain"), Vulnerable{About: about}); !errors.Is(err, ErrAbout) {
 			t.Error(about, err)
@@ -203,6 +207,8 @@ func TestOperatorReports(t *testing.T) {
 		"the tag moved":      {pod, said(digestB, today, debian, ""), "not_verified - - - report_for_another_digest"},
 		"without digest":     {pod, said("", today, debian, hole), "vulnerable 1 1 tag -"},
 		"not pulled yet":     {unpulled, said(digestA, today, debian, hole), "vulnerable 1 1 tag -"},
+		"two unknown":        {unpulled, strings.Replace(said("", today, debian, hole), `"repository":"a"`, `"repository":"b"`, 1), "not_verified - - - no_source"},
+		"both by tag":        {unpulled, said("", today, debian, hole), "vulnerable 1 1 tag -"},
 		"newest wins":        {pod, said(digestA, "2026-10-01T06:00:00Z", debian, "") + "," + said(digestA, today, debian, hole), "vulnerable 1 1 digest -"},
 		"digest before tag":  {pod, said("", today, debian, "") + "," + said(digestA, "2026-10-01T06:00:00Z", debian, hole), "vulnerable 1 1 digest -"},
 		"after a mismatch":   {pod, said(digestB, today, debian, "") + "," + said(digestA, "2026-10-01T06:00:00Z", debian, hole), "vulnerable 1 1 digest -"},
@@ -351,6 +357,9 @@ func TestRegistryFindings(t *testing.T) {
 			t.Error(res.Records)
 		}
 	}
+	// Neither is it asked about what the operator examined.
+	known := kubernetes{"nodes": oneNode, "pods": k["pods"], "vulnerabilityreports": strings.NewReplacer("r.example", fixture.Registry, `"repository":"a"`, `"repository":"app"`).Replace(said(digestA, today, debian, hole))}
+	same(t, lines(imagesIn(t, "platform", Vulnerable{}, known, nil), "status", "source"), "vulnerable trivy_operator")
 	// A limit on calls is told, and never read as good news.
 	var pods []string
 	for i := range callLimit + 1 {
@@ -424,6 +433,15 @@ func TestLocalScan(t *testing.T) {
 			t.Error(name, res.Note)
 		}
 	}
+	// A name that is not one never becomes an argument.
+	odd := kubernetes{"nodes": oneNode, "pods": runs("p", "n", "--privileged", "")}
+	res := imagesIn(t, "plain", Vulnerable{Scan: true}, odd, func(_ context.Context, _ string, a ...string) ([]byte, string) {
+		if a[0] != "version" && a[1] != "--download-db-only" {
+			t.Errorf("scanned %q", a)
+		}
+		return []byte(good), ""
+	})
+	same(t, lines(res, "image", "why"), "[withheld] name_withheld")
 	// It is not even asked for its version when nothing is left to examine.
 	k["vulnerabilityreports"] = `{"report":{"updateTimestamp":"` + today + `","registry":{"server":"r.example"},"artifact":{"repository":"a","tag":"1","digest":"` + digestA + `"},"os":` + debian + `}}`
 	imagesIn(t, "plain", Vulnerable{Scan: true}, k, nil)
@@ -431,6 +449,39 @@ func TestLocalScan(t *testing.T) {
 		if recent(v) != want {
 			t.Error(v)
 		}
+	}
+}
+
+// The scanner signs in to AWS with a profile that somebody named, or not at all.
+func TestScannerProfile(t *testing.T) {
+	fixturetest.Install(t)
+	t.Setenv("AWS_PROFILE", "lab")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", fixture.Secret)
+	args := func(image string) []string {
+		return []string{"image", "--ignorefile=", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update", "--list-all-pkgs=false", "--config=", "--quiet", "--skip-version-check", "--disable-telemetry", "--platform=linux/arm64", "--", image}
+	}
+	for _, c := range []struct {
+		ctx         context.Context
+		image, want string
+	}{
+		{t.Context(), fixture.Registry + "/a", "registry_denied"},
+		{withProfile(t.Context(), "lab"), fixture.Registry + "/a", "image_not_found"}, // it got past the sign-in
+		{withProfile(t.Context(), "other"), fixture.Registry + "/a", "adapter_failed"},
+		{t.Context(), "registry.example/a", "image_not_found"},
+	} {
+		if _, got := Execute(c.ctx, "trivy", args(c.image)...); got != c.want {
+			t.Error(c.image, got, c.want)
+		}
+	}
+	// Podman keeps its sign-in below the second one.
+	t.Setenv("TMPDIR", "/var/tmp")
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+	if env := scannerEnv(t.Context()); !slices.Contains(env, "XDG_RUNTIME_DIR=/run/user/1000") || !slices.Contains(env, "TMPDIR=/var/tmp") {
+		t.Error(env)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "relative")
+	if env := scannerEnv(t.Context()); len(env) != 3 {
+		t.Error(env)
 	}
 }
 

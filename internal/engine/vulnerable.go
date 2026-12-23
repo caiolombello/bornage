@@ -100,7 +100,7 @@ func VulnerableOperations() []*catalog.Op {
 // Vulnerable lists the images in use with their known vulnerabilities, or the
 // vulnerabilities of one image, or the images with one vulnerability.
 func (e *Engine) Vulnerable(ctx context.Context, clusters []config.Cluster, in Vulnerable) (report.Report, error) {
-	if in.About != "" && !catalog.IsAdvisory(in.About) && !shortDigest.MatchString(in.About) && catalog.ParseImage(in.About).Path == "" {
+	if in.About != "" && !catalog.IsAdvisory(in.About) && catalog.ParseImage(in.About).Path == "" {
 		return report.Report{}, ErrAbout
 	}
 	run := *e

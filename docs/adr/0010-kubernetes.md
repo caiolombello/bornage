@@ -54,4 +54,4 @@ What cannot be judged is named in `not_checked`. A load balancer with a host nam
 - Names in a cluster belong to whoever may create an object there. One with unusual characters becomes `[withheld]` and does not stop the read.
 - `list` pages through the API server. A cluster with 5,000 pods takes ten requests for them. bornage stops at 10,000 objects of a kind and says so.
 - When a kubeconfig uses `aws eks get-token`, kubectl starts the AWS CLI by itself, with the profile written in the kubeconfig. The UID still decides whether it is the right cluster. `AWS_PROFILE` is not passed on, so the kubeconfig must name the profile.
-- Known vulnerabilities of the images are not part of this version.
+- Known vulnerabilities of the images came later, see [ADR 0011](0011-known-vulnerabilities.md).

@@ -40,7 +40,7 @@ var problems = map[string]report.Problem{
 	"scanner_busy":          {Hint: "another Trivy uses the same cache, wait for it to end", Retryable: true},
 	"platform_missing":      {Hint: "the registry has no image for the platform of the node"},
 	"image_not_found":       {Hint: "the registry no longer has this image, or not under this name"},
-	"registry_denied":       {Hint: "the registry asks for a sign-in. Trivy uses the one that docker login or podman login left, and the profile of the target for Amazon ECR"},
+	"registry_denied":       {Hint: "the registry asks for a sign-in. Trivy uses the one that docker login left, or podman login on Linux, and the profile of the target for Amazon ECR"},
 	"registry_unreachable":  {Hint: "the registry could not be reached from this machine", Retryable: true},
 	"no_space":              {Hint: "the disk is full. Trivy needs a few GB in its cache, and room for the layers in TMPDIR"},
 	"config_invalid":        {Hint: "run: bornage target list"},

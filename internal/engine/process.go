@@ -111,9 +111,12 @@ func scannerEnv(ctx context.Context) []string {
 	if profile, ok := ctx.Value(profileKey{}).(string); ok {
 		env = []string{"AWS_PROFILE=" + profile}
 	}
-	// Layers are unpacked there, and /tmp is often in memory.
-	if dir := os.Getenv("TMPDIR"); filepath.IsAbs(dir) {
-		env = append(env, "TMPDIR="+dir)
+	// Layers are unpacked in the first, and /tmp is often in memory. The second
+	// is where podman login leaves its sign-in on Linux.
+	for _, name := range []string{"TMPDIR", "XDG_RUNTIME_DIR"} {
+		if dir := os.Getenv(name); filepath.IsAbs(dir) {
+			env = append(env, name+"="+dir)
+		}
 	}
 	return env
 }

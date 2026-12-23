@@ -35,7 +35,7 @@ You need Go 1.26 on macOS or Linux.
 scripts/offline.sh
 ```
 
-The script builds bornage and three fake adapters, then runs them with an empty environment and a temporary home. Nothing can reach AWS. Pass a command to run your own, for example `scripts/offline.sh ops`.
+The script builds bornage and four fake adapters, then runs them with an empty environment and a temporary home. Nothing can reach AWS. Pass a command to run your own, for example `scripts/offline.sh ops`.
 
 ## Install
 
@@ -107,7 +107,7 @@ bornage reads any cluster through [kubectl](https://kubernetes.io/docs/tasks/too
 | `target` | Optional target the cluster runs in. Links load balancers, nodes and IAM roles |
 | `eks_cluster` | Optional name of the cluster in EKS. Adds the roles from EKS Pod Identity |
 
-Give bornage its own user. `bornage policy --kubernetes` prints a ClusterRole that may list 19 kinds and nothing else. It does not include Secrets or ConfigMaps. An administrator applies it once and gives it to a group:
+Give bornage its own user. `bornage policy --kubernetes` prints a ClusterRole that may list 20 kinds and nothing else. It does not include Secrets or ConfigMaps. An administrator applies it once and gives it to a group:
 
 ```sh
 bornage policy --kubernetes | kubectl --context ADMIN_CONTEXT apply -f -
@@ -134,9 +134,34 @@ bornage trace -c platform deployment/shop/web
 
 # What the internet reaches, what someone gets there, and what is dangerous inside
 bornage exposed -c platform
+
+# Which images have known vulnerabilities, and which version has the fix
+bornage vulnerable -c platform
+bornage vulnerable -c platform nginx:1.29
+bornage vulnerable -c platform CVE-2025-30204
 ```
 
 `cluster_access` tells what a service account may do in the cluster. [What the values mean, and how the two sides are joined](docs/adr/0010-kubernetes.md).
+
+### Known vulnerabilities
+
+`vulnerable` uses what is already there: the reports of the [Trivy Operator](https://github.com/aquasecurity/trivy-operator) in the cluster, and Amazon Inspector or basic scanning for images in the Amazon ECR of the linked target. `bornage policy --vulnerable` prints the permissions for ECR.
+
+With neither, or for what they did not cover, add `--scan`. It runs the [Trivy](https://trivy.dev) on your machine, 0.72 or later, and installs nothing in the cluster:
+
+```sh
+bornage vulnerable -c platform --scan
+```
+
+It downloads the images from their registries, and a database once a day, one to two gigabytes on disk. It takes up to five minutes. Run it again to go on, because Trivy remembers what it examined. For private registries, sign in first with `docker login`, or `podman login` on Linux. For Amazon ECR the role of the target needs [AmazonEC2ContainerRegistryPullOnly](https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html), which `bornage policy` never includes.
+
+| `status` | Meaning |
+| --- | --- |
+| `vulnerable` | Known vulnerabilities, counted by severity. `fixable` counts the critical and high ones with a fix |
+| `none_known` | A recent, complete examination found nothing |
+| `not_verified` | Nobody examined it, or the answer proves nothing. `why` tells the reason. It is not good news |
+
+[How the three sources are used, and what counts as proof](docs/adr/0011-known-vulnerabilities.md).
 
 ## Commands
 
@@ -149,12 +174,14 @@ bornage exposed -c platform
 | `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses, stopped instances and databases, and idle resources, with their monthly price |
 | `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Shows what the role of an instance or function allows. `--since` lists what changed, `--cluster` judges a cluster |
 | `bornage expiring [TYPE]...` | List certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended |
+| `bornage outdated [TYPE]...` | List what EKS warns about before an upgrade, and add-ons behind the default for the Kubernetes version |
+| `bornage vulnerable [IMAGE\|CVE]` | List the images that run in a cluster with their known vulnerabilities and fixes. `--scan` examines what nothing else did |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
 | `bornage target list` | List configured targets and clusters |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
-| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, or `expiring`. `--optional` adds three reads. `--kubernetes` prints a ClusterRole |
+| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, `expiring`, `outdated` or `vulnerable`. `--optional` adds three reads. `--kubernetes` prints a ClusterRole |
 | `bornage mcp` | Serve the selected targets and clusters to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
 | `bornage config init` | Write a starter config |
@@ -183,6 +210,9 @@ bornage exposed -t lab-east --since monday.json
 
 # What stops being supported in the next six months
 bornage expiring -g sandbox --within 180
+
+# What EKS warns about before an upgrade
+bornage outdated -g sandbox
 
 # Instances that still accept IMDSv1, and images from a publisher AWS does not name
 bornage aws -t lab-east ec2 describe-instances -w imds_v1=true
@@ -230,7 +260,7 @@ A client can narrow the targets but never add one. Repeat `--cluster` for the cl
 The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope, which [stays compatible](docs/adr/0005-v1-is-frozen.md).
 
 - `observed`, `matched` and `returned` count rows read, rows left after filters and records shown.
-- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`, or 20 per type in `trace`, `unused`, `exposed` and `expiring`) or `bytes` (`--bytes`).
+- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`, or 20 per type in `trace`, `unused`, `exposed`, `expiring` and `outdated`) or `bytes` (`--bytes`).
 - `by_type` counts every match in a long `trace`, `unused`, `exposed` or `expiring` report. Name a type to list all of it.
 - `partial` is true when anything failed or was cut.
 - `error` belongs to one scope and has a stable `code`, a `hint` and `retryable`. Other scopes still answer.
@@ -246,7 +276,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md), [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
-[Apache-2.0](LICENSE). Not affiliated with Amazon Web Services, Turbot or the Cloud Native Computing Foundation.
+[Apache-2.0](LICENSE). Not affiliated with Amazon Web Services, Aqua Security, Turbot or the Cloud Native Computing Foundation.

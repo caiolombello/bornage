@@ -666,11 +666,11 @@ The answers come from what is already there, in this order:
   ecr_basic      basic scanning of ECR. Packages of the operating system only
   trivy          only with --scan: the Trivy on this machine, for what is left
 
---scan downloads each image from its registry, and a database of about 1 GB
-once a day. It installs nothing in the cluster. Private registries need the
-sign-in that docker login or podman login left, and Amazon ECR a role that may
-pull. It takes up to 5 minutes, or --timeout. Run it again to go on, because
-Trivy remembers what it examined. It needs Trivy 0.72 or later.
+--scan downloads each image from its registry, and a database once a day, one
+to two gigabytes on disk. It installs nothing in the cluster. Private registries
+need the sign-in that docker login left, or podman login on Linux, and Amazon
+ECR a role that may pull. It takes up to 5 minutes, or --timeout. Run it again
+to go on, because Trivy remembers what it examined. It needs Trivy 0.72 or later.
 
 Images are matched by the digest that runs. When only the tag is known,
 matched_by says so. An examination without findings that is older than 7 days

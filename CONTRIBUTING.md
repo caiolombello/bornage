@@ -23,6 +23,8 @@ Tests run against synthetic data. Never commit real account IDs, names or output
 
 A test fails when the policy completes a privilege escalation path in `internal/catalog/testdata`, or shares a new action with one. If an operation needs a sensitive permission that most readers can do without, mark it `Optional`.
 
+A read about one thing that another answer names, such as the findings of one image, goes into `Lookups` in `internal/catalog/images.go`. Nobody can ask for it by hand.
+
 A kind of Kubernetes object goes into `internal/catalog/kube.go` and `internal/fixture/kube.go`. Decode only the fields you use, and add the kind to `scripts/kube_check.py`. The ClusterRole follows by itself.
 
 Explain in the pull request why each field is safe to show.
