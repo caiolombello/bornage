@@ -106,7 +106,7 @@ def main():
                 check(results)
             print(f"\n{title}")
             for name, commands in cases:
-                print(f"  {name:38}{len(commands):3} calls {sum(map(len, results[name])):>9,} bytes {median(times[name]):8.1f} ms")
+                print(f"  {name:38}{len(commands):3} commands {sum(map(len, results[name])):>9,} bytes {median(times[name]):8.1f} ms")
 
 
 if __name__ == "__main__":

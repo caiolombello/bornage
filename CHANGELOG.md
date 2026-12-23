@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Six more operations: load balancer listeners, ECS clusters and services, EKS clusters and node groups, and S3 buckets of the target's Region. [Some read in steps](docs/adr/0004-read-in-steps.md)
-- `trace` follows a certificate to its listener and load balancer, and an ECS service or EKS cluster to its network and target groups
+- `trace` follows a certificate to its listener and load balancer, and an ECS service or EKS cluster to its network and target groups. It makes more calls for that: 7.3 seconds instead of 5.0 in a small live account
 - `unused` lists certificates that AWS reports as not in use. A load balancer now counts as unused when it has no listener, not when it has no target group
 - The `bornage/v1` report format is [frozen](docs/adr/0005-v1-is-frozen.md). A test fails on any change that would break a client
 - S3 throttling is reported as `throttled`. New error code `unsupported_tool` for an AWS CLI too old to know an option

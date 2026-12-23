@@ -35,7 +35,7 @@ A throwaway Go program confirmed the identity and made the 17 reads of `trace` i
 | AWS CLI, eight processes | 4.9 s |
 | AWS SDK for Go, one session, four calls at a time | 3.5 s |
 
-The decision stands, with eight processes as the new default. The SDK would save about a second and a half. In exchange, temporary credentials and unfiltered responses, including Lambda environment variables, would enter the bornage process. Today they never do. Revisit this if an account needs hundreds of calls per run.
+The decision stands, with eight processes as the new default. The SDK would save about a second and a half. In exchange, temporary credentials and unfiltered responses, including Lambda environment variables, would enter the bornage process. Today they never do. Revisit this if an account needs hundreds of calls per run, which [reads in steps](0004-read-in-steps.md) now make possible.
 
 ## Provenance
 
