@@ -22,6 +22,7 @@ Not planned: commands that change AWS, a way to read every account at once, and 
 - CloudWatch covers metric alarms only, not composite or log alarms.
 - An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, clusters or batches.
 - S3 shows bucket names, dates and Regions, not their settings. ECS task definitions are not read.
+- Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
 - `unused` does not see launch templates.
 - SQL filters take `=` only.

@@ -10,7 +10,7 @@ scripts/offline.sh
 
 Tests run against synthetic data. Never commit real account IDs, names or output, and never point the test suite at AWS.
 
-`scripts/cli_check.py` runs the real AWS CLI against a fake AWS on 127.0.0.1. It covers throttling, lists longer than the read cap and reads in steps, and takes a few minutes.
+`scripts/cli_check.py` runs the real AWS CLI against a fake AWS on 127.0.0.1. It covers throttling, lists longer than the read cap and reads in steps, and takes a minute or two.
 
 ## Add an operation
 
