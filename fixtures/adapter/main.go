@@ -82,7 +82,10 @@ func aws(args []string) {
 		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"}
 	} else {
 		op := catalog.Find(operation)
-		paging := []string{"--max-items", "1000", "--page-size", "100"}
+		paging := []string{"--max-items", "10000", "--page-size", "100"}
+		if op != nil && op.PageSize > 0 {
+			paging[3] = strconv.Itoa(op.PageSize)
+		}
 		switch operation {
 		case "ec2 describe-addresses":
 			paging = nil // no paginator, so the real CLI knows neither option

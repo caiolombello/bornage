@@ -46,10 +46,10 @@ func TestDiffClaimsOnlyWhatItSaw(t *testing.T) {
 			got = append(got, fmt.Sprint(r.Get("change"), " ", r.Get("id"), " ", r.Get("field"), " ", r.Get("before"), " ", r.Get("after")))
 		}
 		c := ""
-		if res.Sources[0].Error != nil {
+		if len(res.Sources) > 0 && res.Sources[0].Error != nil {
 			c = res.Sources[0].Error.Code
 		}
-		if strings.Join(got, "|") != tc.want || c != tc.code || len(res.Sources) != 1 {
+		if strings.Join(got, "|") != tc.want || c != tc.code || res.Reads != 1 {
 			t.Errorf("%s: %q %q", name, got, c)
 		}
 		if (name == "truncated") != (len(res.Truncated) > 0) {

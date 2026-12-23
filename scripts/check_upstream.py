@@ -17,7 +17,7 @@ from botocore import xform_name
 PLUGIN = "v1.38.2"
 SOURCE = f"https://raw.githubusercontent.com/turbot/steampipe-plugin-aws/{PLUGIN}/aws/table_%s.go"
 COMMON = {"account_id", "region"}
-WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0"}
+WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "DestinationCidrBlock": "0.0.0.0/0"}
 
 
 def sample(shape, name="", depth=0):
@@ -63,6 +63,9 @@ def main():
             pass
         elif "limit_key" not in pages or (op["Group"] or op["Items"]) not in ([result] if isinstance(result, str) else result):
             errors.append(f"{label}: --max-items or --page-size does not apply to the projected list")
+        limit = pages and operation.input_shape.members[pages["limit_key"]].metadata.get("max")
+        if limit and not op["NativePageSize"] and (op["PageSize"] or 100) > limit:
+            errors.append(f"{label}: page size is above the API maximum of {limit}")
         if op["NativePageSize"] != bool(pages and pages.get("limit_key") == "PageSize"):
             errors.append(f"{label}: NativePageSize does not match the API, the AWS CLI would refuse the read")
         row = {}

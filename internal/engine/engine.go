@@ -25,7 +25,7 @@ import (
 var (
 	ErrLimits    = errors.New("invalid execution limits: concurrency 1-8, timeout up to 5m")
 	ErrOperation = errors.New("operation denied, run: bornage ops")
-	ErrFields    = errors.New("unknown or repeated field, run: bornage ops with the operation name")
+	ErrFields    = errors.New("unknown or repeated field")
 	ErrFilter    = errors.New("invalid filter, use field=value with a field and value the operation supports")
 	ErrSQL       = errors.New("unsupported SQL, only: SELECT columns FROM table [WHERE column = literal [AND ...]] [LIMIT n]")
 	ErrTable     = errors.New("target has no Steampipe connection configured")
@@ -36,6 +36,16 @@ var (
 	ErrSnapshotTarget = errors.New("a snapshot covers exactly one target")
 	ErrSnapshotScope  = errors.New("the snapshots cover different accounts or Regions")
 )
+
+// FieldError tells the caller which names would have worked. It carries
+// catalog names only, never what the caller typed.
+type FieldError struct {
+	Err   error
+	Names string
+}
+
+func (e *FieldError) Error() string { return e.Err.Error() + ". Fields: " + e.Names }
+func (e *FieldError) Unwrap() error { return e.Err }
 
 type Engine struct {
 	cfg     *config.Config
@@ -93,19 +103,22 @@ func (e *Engine) Inventory(ctx context.Context, targets []config.Target, in Inve
 	}
 	var ok bool
 	if r.fields, ok = r.op.Select(in.Fields, false); !ok {
-		return report.Report{}, ErrFields
+		return report.Report{}, &FieldError{ErrFields, r.op.FieldNames(false)}
 	}
 	r.show = r.fields
 	for _, w := range in.Where {
 		name, value, found := strings.Cut(w, "=")
 		if !found || !r.addWhere(name, value) {
-			return report.Report{}, ErrFilter
+			if values := r.op.Field(name); values != nil && len(values.Enum) > 0 {
+				return report.Report{}, &FieldError{ErrFilter, name + "=" + strings.Join(values.Enum, "|")}
+			}
+			return report.Report{}, &FieldError{ErrFilter, r.op.FieldNames(false)}
 		}
 	}
 	if in.CountBy != "" {
 		r.count = r.op.Field(in.CountBy)
 		if r.count == nil || r.count == r.op.Key() || len(in.Fields) > 0 {
-			return report.Report{}, ErrFields
+			return report.Report{}, &FieldError{ErrFields, r.op.FieldNames(false)}
 		}
 		r.require(r.count)
 	}
@@ -253,17 +266,24 @@ func Targets(targets []config.Target) report.Report {
 	return report.Report{Operation: "target list", Freshness: "local", Results: []report.Result{res}}
 }
 
-// Operations lists the catalog, or the fields of one operation.
+// Operations lists the catalog, one service of it, or the fields of one
+// operation.
 func Operations(name string) (report.Report, error) {
 	res := report.Result{}
-	if name == "" {
+	if !strings.Contains(name, " ") {
 		for i := range catalog.Ops {
 			op := &catalog.Ops[i]
+			if name != "" && name != op.Service {
+				continue
+			}
 			var table any
 			if op.Table != "" {
 				table = op.Table
 			}
 			res.Records = append(res.Records, report.Record{{Name: "operation", Value: op.Name()}, {Name: "sql_table", Value: table}, {Name: "iam_action", Value: op.Action}})
+		}
+		if len(res.Records) == 0 {
+			return report.Report{}, ErrOperation
 		}
 	} else {
 		op := catalog.Find(name)

@@ -9,7 +9,7 @@ bornage is a read-only AWS inventory CLI and MCP server, for people and for term
 
 *Bornage* is French for marking the limits of a piece of land.
 
-> **Status: early.** The AWS CLI path has been run against one small live account. Steampipe SQL has only been tested against synthetic data. See [what is left before v1.0](docs/roadmap.md).
+> **Status: early.** Every operation has been compared with real AWS answers in one account, through the AWS CLI and through Steampipe. See [what is left before v1.0](docs/roadmap.md).
 
 ```console
 $ bornage trace -t lab-east sg-26709591c03e9cd19
@@ -18,10 +18,13 @@ DIRECTION       DEPTH   TYPE                ID                      VIA         
 references      1       security_group      sg-522a3c344bb7d9096    ingress_group_ids    sg-26709591c03e9cd19
 references      1       vpc                 vpc-2eaab44b18419b310   vpc_id               sg-26709591c03e9cd19
 references      2       security_group      sg-f03d99596b18ed119    ingress_group_ids    sg-522a3c344bb7d9096
+referenced_by   1       db_cluster          ledger                  security_group_ids   sg-26709591c03e9cd19
+referenced_by   1       db_instance         ledger-1                security_group_ids   sg-26709591c03e9cd19
+referenced_by   1       db_instance         ledger-2                security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       db_instance         orders                  security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       db_instance         reporting               security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       network_interface   eni-307aa08745350c86b   security_group_ids   sg-26709591c03e9cd19
-  6 returned, 6 matched, 330 observed
+  9 returned, 9 matched, 349 observed
 ```
 
 ## Try it without an AWS account
@@ -80,6 +83,8 @@ Two optional top-level keys: `groups` names lists of targets for `--group`, and 
 | `bornage aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
 | `bornage query SQL` | Read through Steampipe with a small SELECT grammar |
 | `bornage trace ID` | Follow references from one resource, in both directions |
+| `bornage snapshot FILE` | Save the inventory of one target to a file |
+| `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
 | `bornage target list` | List configured targets |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
@@ -98,7 +103,13 @@ bornage aws -t lab-east rds describe-db-instances -w publicly_accessible=true --
 
 # SQL, rewritten with the target's connection, account and Region
 bornage query -t lab-east "select volume_id, size from aws_ebs_volume where state = 'available' limit 20"
+
+# What changed since yesterday
+bornage snapshot -t lab-east yesterday.json
+bornage diff yesterday.json -t lab-east
 ```
+
+A snapshot is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
 
 ## Use it from an agent
 
@@ -122,7 +133,7 @@ A client can narrow the targets but never add one. For agents that run shell com
 The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope.
 
 - `observed`, `matched` and `returned` count rows read, rows left after filters and records shown.
-- `truncated` names the limit that cut a result: `source` (1000 items per read), `records` (`--limit`) or `bytes` (`--bytes`).
+- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`) or `bytes` (`--bytes`).
 - `partial` is true when anything failed or was cut.
 - `error` belongs to one scope and has a stable `code`, a `hint` and `retryable`. Other scopes still answer.
 - `freshness` is `live`, `may_be_cached` for Steampipe, or `local`.
@@ -134,9 +145,10 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 ## Learn more
 
 - [Security model](SECURITY.md)
+- [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
 [Apache-2.0](LICENSE). Not affiliated with Amazon Web Services or Turbot.

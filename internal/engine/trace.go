@@ -41,6 +41,7 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 	res := report.Result{Scope: scope(t)}
 	rep := report.Report{Operation: "trace", Freshness: "live"}
 	finish := func() (report.Report, error) {
+		res.Sources = notable(res.Sources)
 		rep.Results = []report.Result{res}
 		return rep, audit(rep)
 	}
@@ -51,6 +52,7 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 	ops := graphOps()
 	var rows [][]report.Record
 	rows, res.Sources = e.readAll(ctx, t, ops, graphFields)
+	res.Reads = len(ops)
 	known := map[node]bool{}
 	out, in := map[node][]edge{}, map[node][]edge{}
 	for i, op := range ops {
@@ -106,6 +108,12 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 	res.Records = append(walk(starts[0], out, "references", depth), walk(starts[0], in, "referenced_by", depth)...)
 	res.Matched = len(res.Records)
 	return finish()
+}
+
+// notable keeps the reads that failed or stopped early. Naming each complete
+// read would cost an agent more than the answer.
+func notable(sources []report.Source) []report.Source {
+	return slices.DeleteFunc(sources, func(s report.Source) bool { return s.Error == nil && !s.Truncated })
 }
 
 // walk is a breadth-first search, so each resource appears once per

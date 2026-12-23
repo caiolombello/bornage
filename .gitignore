@@ -12,3 +12,9 @@
 *.out
 __pycache__/
 .DS_Store
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+/sandbox/policy.json

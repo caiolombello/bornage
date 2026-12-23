@@ -69,7 +69,7 @@ func parseSQL(input string) (read, int, bool) {
 	if p.word("limit") {
 		text, ok := p.literal()
 		n, err := strconv.Atoi(text)
-		if !ok || err != nil || n < 1 || n > sourceLimit {
+		if !ok || err != nil || n < 1 || n > 1000 {
 			return r, 0, false
 		}
 		limit = n

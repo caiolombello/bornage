@@ -16,7 +16,7 @@ var problems = map[string]report.Problem{
 	"identity_mismatch":     {Hint: "the profile resolved to another account or role, nothing was read. SSO roles are named AWSReservedSSO_NAME_SUFFIX, compare with: aws sts get-caller-identity"},
 	"scope_mismatch":        {Hint: "a row belonged to another account or Region, all rows were discarded"},
 	"invalid_response":      {Hint: "the adapter returned an unexpected shape, all rows were discarded"},
-	"adapter_output_limit":  {Hint: "the adapter returned more than 4 MiB"},
+	"adapter_output_limit":  {Hint: "the adapter returned more than 32 MiB"},
 	"adapter_failed":        {Hint: "the adapter failed, run the same read by hand to see its diagnostics"},
 	"deadline_or_cancelled": {Hint: "raise --timeout or select fewer targets", Retryable: true},
 	"not_found":             {Hint: "no resource with this ID in the observed inventory"},

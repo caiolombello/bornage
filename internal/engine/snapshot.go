@@ -16,7 +16,7 @@ import (
 
 const (
 	snapshotSchema = "bornage-snapshot/v1"
-	snapshotSize   = 32 << 20
+	snapshotSize   = 256 << 20
 )
 
 // Snapshot is one target at one moment. It holds catalog fields only, the
@@ -91,6 +91,7 @@ func (e *Engine) Snapshot(ctx context.Context, targets []config.Target, operatio
 	if code := e.attest(ctx, t); code != "" {
 		res.Error, snap = problem(code), nil
 	} else {
+		res.Reads = len(ops)
 		var rows [][]report.Record
 		rows, res.Sources = e.readAll(ctx, t, ops, allFields)
 		for i, s := range res.Sources {
@@ -231,7 +232,8 @@ func Diff(before, after *Snapshot) (report.Report, error) {
 		res.Observed += src.Observed
 		res.Sources = append(res.Sources, src)
 	}
-	res.Matched = len(res.Records)
+	res.Matched, res.Reads = len(res.Records), len(res.Sources)
+	res.Sources = notable(res.Sources)
 	return report.Report{Operation: "diff", Freshness: "local", Compared: &report.Compared{Before: before.Taken, After: after.Taken},
 		Results: []report.Result{res}}, nil
 }

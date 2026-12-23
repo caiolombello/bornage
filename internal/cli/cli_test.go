@@ -52,10 +52,21 @@ func TestDeniedBeforeAnythingStarts(t *testing.T) {
 		{"aws", "-t", "lab-east", "ec2", "describe-instances;DO_NOT_PRINT"}, {"aws", "-t", "lab-east", "ec2", "describe-instances", "--", "--debug"},
 		{"query", "select * from aws_vpc"}, {"query", "-t", "expired", "select * from aws_vpc"}, {"query", "-t", "lab-east", "DO_NOT_PRINT"},
 		{"trace", "orders"}, {"trace", "-g", "sandbox", "orders"}, {"trace", "-t", "lab-east", "orders", "--depth", "7"},
-		{"doctor", "--live"}, {"doctor", "-t", "lab-east"}, {"policy", "--operation", "DO_NOT_PRINT"}, {"ops", "ec2"}, {"mcp"},
+		{"doctor", "--live"}, {"doctor", "-t", "lab-east"}, {"policy", "--operation", "DO_NOT_PRINT"}, {"ops", "DO_NOT_PRINT"}, {"ops", "ec2", "describe-vpcs", "x"}, {"mcp"},
 		{"DO_NOT_PRINT"}, {"--DO_NOT_PRINT"}, {"config", "init"},
 	} {
 		invoke(t, deny, 2, args...)
+	}
+}
+
+func TestFieldErrorsNameWhatExists(t *testing.T) {
+	fixturetest.Install(t)
+	for want, extra := range map[string]string{"instance_id, instance_state": "--fields=DO_NOT_PRINT", "subnet_id, vpc_id": "--where=DO_NOT_PRINT=1",
+		"instance_state=pending|running": "--where=instance_state=DO_NOT_PRINT", "launch_time": "--count-by=DO_NOT_PRINT"} {
+		var out, errs bytes.Buffer
+		if code := runTest(t.Context(), nil, &out, &errs, []string{"aws", "-t", "lab-east", "ec2", "describe-instances", extra}); code != 2 || !strings.Contains(errs.String(), want) || strings.Contains(errs.String(), "DO_NOT_PRINT") {
+			t.Error(extra, code, errs.String())
+		}
 	}
 }
 
@@ -75,7 +86,7 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 	}{
 		{0, []string{"doctor"}}, {0, []string{"doctor", "--live", "-g", "sandbox"}}, {1, []string{"doctor", "--live", "-t", "expired"}},
 		{0, []string{"target", "list"}}, {0, []string{"profile", "list"}}, {0, []string{"context", "list"}},
-		{0, []string{"ops"}}, {0, []string{"ops", "ec2", "describe-instances"}},
+		{0, []string{"ops"}}, {0, []string{"ops", "ec2"}}, {0, []string{"ops", "ec2", "describe-instances"}},
 		{0, []string{"aws", "-g", "sandbox", "ec2", "describe-instances", "--limit", "120"}},
 		{0, []string{"aws", "-t", "lab-east", "ec2", "describe-volumes", "--count-by", "encrypted", "-w", "state=available"}},
 		{1, []string{"aws", "-t", "denied", "-t", "lab-east", "rds", "describe-db-instances", "--fields", "*"}},

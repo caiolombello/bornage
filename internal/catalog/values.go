@@ -67,7 +67,7 @@ func (f *Field) Check(v any) (any, bool) {
 		v = parts
 	}
 	items, ok := v.([]any)
-	if !ok || len(items) > 1000 {
+	if !ok || len(items) > 10000 {
 		return nil, false
 	}
 	out := make([]string, 0, len(items))

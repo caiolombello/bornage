@@ -18,12 +18,13 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 | Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before bornage reads them |
 | Leaking diagnostics | Adapter stderr is held in memory to choose an error code, then discarded. Usage errors never repeat your input |
 | Injection through labels | Names outside a plain alphabet become `[withheld]` |
-| Resource exhaustion | 1000 items per read, 4 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
+| Resource exhaustion | 10,000 items per read, 32 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
 | Inherited credentials or endpoints | Adapters start with a short, fixed environment. Access keys, proxies, custom config paths and endpoint overrides are not passed on |
 | Tampered scope | A config writable by group or others is refused |
+| Edited snapshots | `diff` validates every value in a file as strictly as an adapter reply. Files are created with mode 0600 and never overwritten |
 | Unrecorded use | With `audit_log` set, bornage does not run if the log cannot be opened. Entries hold scope, operation, counts and error codes. They hold no records and no filter values |
 
-The MCP server applies the same rules. It serves only the targets chosen at launch, runs one call at a time and does not reveal profile, role or connection names.
+The MCP server applies the same rules. It serves only the targets chosen at launch, runs one call at a time, cannot write or open snapshots, and does not reveal profile, role or connection names.
 
 ## What it does not solve
 
@@ -33,7 +34,7 @@ The MCP server applies the same rules. It serves only the targets chosen at laun
 - **The audit log is a local file.** The user who runs bornage can alter it. Forward it if you need evidence.
 - **`trace` shows references, not every dependency.** It follows only the catalog's fields. Do not treat an empty result as permission to delete.
 - **Shared resources.** Subnets, VPCs, security groups and interfaces may belong to another account through resource sharing. Their `owner_id` is available but not enforced.
-- **Reports are sensitive.** Account IDs, resource IDs and names appear by design. Decide where they may go.
+- **Reports and snapshots are sensitive.** bornage does not encrypt or expire a snapshot. Account IDs, resource IDs and names appear by design. Decide where they may go.
 
 Behind a corporate proxy or a custom CA the adapters may fail, because those variables are not forwarded.
 

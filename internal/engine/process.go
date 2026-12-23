@@ -16,7 +16,7 @@ import (
 type Runner func(ctx context.Context, tool string, args ...string) ([]byte, string)
 
 const (
-	maxStdout = 4 << 20
+	maxStdout = 32 << 20
 	maxStderr = 64 << 10
 )
 

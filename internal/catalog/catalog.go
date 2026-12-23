@@ -29,6 +29,8 @@ type Op struct {
 	Group   string   // optional parent list when ownership sits on the parent
 	Owner   string   // JMESPath of an account ID or ARN that must match the target
 	Extra   []string // fixed additional arguments
+	// PageSize is how many items to ask for per request, 100 when zero.
+	PageSize int
 	// NativePageSize marks an API parameter called PageSize. The AWS CLI then
 	// takes --page-size as manual paging, which rules out --max-items.
 	NativePageSize bool
@@ -82,6 +84,17 @@ func (o *Op) Select(names []string, sql bool) ([]*Field, bool) {
 	return out, true
 }
 
+// FieldNames lists what the operation can return, for error messages.
+func (o *Op) FieldNames(sql bool) string {
+	var names []string
+	for _, f := range o.Fields {
+		if !sql || f.SQL != "" {
+			names = append(names, f.Name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 func Find(name string) *Op {
 	for i := range Ops {
 		if Ops[i].Name() == name {
@@ -122,7 +135,7 @@ func name() Field {
 // so treat a change here as a security change.
 var Ops = []Op{
 	{
-		Service: "ec2", Command: "describe-instances", Node: "instance",
+		Service: "ec2", Command: "describe-instances", Node: "instance", PageSize: 1000,
 		Group: "Reservations", Items: "Instances", Owner: "OwnerId",
 		Table: "aws_ec2_instance", Action: "ec2:DescribeInstances",
 		Fields: []Field{
@@ -141,7 +154,7 @@ var Ops = []Op{
 		},
 	},
 	{
-		Service: "ec2", Command: "describe-volumes", Node: "volume", Items: "Volumes",
+		Service: "ec2", Command: "describe-volumes", Node: "volume", PageSize: 1000, Items: "Volumes",
 		Table: "aws_ebs_volume", Action: "ec2:DescribeVolumes",
 		Fields: []Field{
 			{Name: "volume_id", Path: "VolumeId", SQL: "volume_id", Kind: ID, Default: true},
@@ -159,7 +172,7 @@ var Ops = []Op{
 		// Security groups, subnets, VPCs and interfaces can legitimately belong
 		// to another account through resource sharing. Their owner is reported,
 		// not enforced.
-		Service: "ec2", Command: "describe-security-groups", Node: "security_group", Items: "SecurityGroups",
+		Service: "ec2", Command: "describe-security-groups", Node: "security_group", PageSize: 1000, Items: "SecurityGroups",
 		Table: "aws_vpc_security_group", Action: "ec2:DescribeSecurityGroups",
 		Fields: []Field{
 			{Name: "group_id", Path: "GroupId", SQL: "group_id", Kind: ID, Default: true},
@@ -171,7 +184,7 @@ var Ops = []Op{
 		},
 	},
 	{
-		Service: "ec2", Command: "describe-network-interfaces", Node: "network_interface", Items: "NetworkInterfaces",
+		Service: "ec2", Command: "describe-network-interfaces", Node: "network_interface", PageSize: 1000, Items: "NetworkInterfaces",
 		Table: "aws_ec2_network_interface", Action: "ec2:DescribeNetworkInterfaces",
 		Fields: []Field{
 			{Name: "network_interface_id", Path: "NetworkInterfaceId", SQL: "network_interface_id", Kind: ID, Default: true},
@@ -186,7 +199,7 @@ var Ops = []Op{
 		},
 	},
 	{
-		Service: "ec2", Command: "describe-subnets", Node: "subnet", Items: "Subnets",
+		Service: "ec2", Command: "describe-subnets", Node: "subnet", PageSize: 1000, Items: "Subnets",
 		Table: "aws_vpc_subnet", Action: "ec2:DescribeSubnets",
 		Fields: []Field{
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Default: true},
@@ -200,7 +213,7 @@ var Ops = []Op{
 		},
 	},
 	{
-		Service: "ec2", Command: "describe-vpcs", Node: "vpc", Items: "Vpcs",
+		Service: "ec2", Command: "describe-vpcs", Node: "vpc", PageSize: 1000, Items: "Vpcs",
 		Table: "aws_vpc", Action: "ec2:DescribeVpcs",
 		Fields: []Field{
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Default: true},
@@ -220,6 +233,7 @@ var Ops = []Op{
 			{Name: "route_table_id", Path: "RouteTableId", SQL: "route_table_id", Kind: ID, Default: true},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc", Default: true},
 			{Name: "main", Path: "contains(not_null(Associations[].Main,`[]`),`true`)", Kind: Bool, Default: true},
+			{Name: "default_route_target", Path: "Routes[?DestinationCidrBlock=='0.0.0.0/0'].[GatewayId,NatGatewayId,TransitGatewayId,NetworkInterfaceId,VpcPeeringConnectionId][] | [?@!=`null`] | [0]", Kind: ID, Default: true},
 			{Name: "blackhole_routes", Path: "length(not_null(Routes,`[]`)[?State=='blackhole'])", Kind: Number, Default: true},
 			name(),
 			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
@@ -231,7 +245,7 @@ var Ops = []Op{
 		},
 	},
 	{
-		Service: "ec2", Command: "describe-internet-gateways", Node: "internet_gateway", Items: "InternetGateways",
+		Service: "ec2", Command: "describe-internet-gateways", Node: "internet_gateway", PageSize: 1000, Items: "InternetGateways",
 		Table: "aws_vpc_internet_gateway", Action: "ec2:DescribeInternetGateways",
 		Fields: []Field{
 			{Name: "internet_gateway_id", Path: "InternetGatewayId", SQL: "internet_gateway_id", Kind: ID, Default: true},
@@ -241,7 +255,7 @@ var Ops = []Op{
 		},
 	},
 	{
-		Service: "ec2", Command: "describe-nat-gateways", Node: "nat_gateway", Items: "NatGateways",
+		Service: "ec2", Command: "describe-nat-gateways", Node: "nat_gateway", PageSize: 1000, Items: "NatGateways",
 		Table: "aws_vpc_nat_gateway", Action: "ec2:DescribeNatGateways",
 		Fields: []Field{
 			{Name: "nat_gateway_id", Path: "NatGatewayId", SQL: "nat_gateway_id", Kind: ID, Default: true},
@@ -272,7 +286,7 @@ var Ops = []Op{
 	{
 		// Route tables already point at gateway endpoints through their routes.
 		// route_table_ids has no Ref, or every pair would form a loop.
-		Service: "ec2", Command: "describe-vpc-endpoints", Node: "vpc_endpoint", Items: "VpcEndpoints",
+		Service: "ec2", Command: "describe-vpc-endpoints", Node: "vpc_endpoint", PageSize: 1000, Items: "VpcEndpoints",
 		Table: "aws_vpc_endpoint", Action: "ec2:DescribeVpcEndpoints",
 		Fields: []Field{
 			{Name: "vpc_endpoint_id", Path: "VpcEndpointId", SQL: "vpc_endpoint_id", Kind: ID, Default: true},

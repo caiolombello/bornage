@@ -2,10 +2,12 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/caiolombello/bornage/internal/catalog"
@@ -14,7 +16,7 @@ import (
 )
 
 // sourceLimit caps items per read. One more would signal truncation.
-const sourceLimit = 1000
+const sourceLimit = 10000
 
 type condition struct {
 	field *catalog.Field
@@ -84,10 +86,10 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report.Record, bool, string) {
 	args := append([]string{r.op.Service, r.op.Command}, r.op.Extra...)
 	if !r.op.Unpaged {
-		args = append(args, "--max-items", "1000")
+		args = append(args, "--max-items", strconv.Itoa(sourceLimit))
 	}
 	if !r.op.Unpaged && !r.op.NativePageSize {
-		args = append(args, "--page-size", "100")
+		args = append(args, "--page-size", strconv.Itoa(cmp.Or(r.op.PageSize, 100)))
 	}
 	args = append(args, "--query", Projection(r.op, r.fields))
 	data, code := e.aws(ctx, t, args...)

@@ -80,7 +80,8 @@ type Result struct {
 	Matched   int      `json:"matched"`  // rows left after filters
 	Returned  int      `json:"returned"` // records in this report
 	Truncated []string `json:"truncated"`
-	Sources   []Source `json:"sources,omitempty"`
+	Reads     int      `json:"reads,omitempty"`   // upstream reads behind this result
+	Sources   []Source `json:"sources,omitempty"` // the ones worth a look
 	Records   []Record `json:"records"`
 }
 
@@ -260,7 +261,7 @@ func table(r Report) ([]byte, error) {
 				unit = "groups"
 			}
 			if r.Operation == "snapshot" {
-				fmt.Fprintf(&buf, "  %d resources saved from %d operations\n", item.Observed, len(item.Sources))
+				fmt.Fprintf(&buf, "  %d resources saved from %d operations\n", item.Observed, item.Reads)
 			} else {
 				fmt.Fprintf(&buf, "  %d %s, %d matched, %d observed\n", item.Returned, unit, item.Matched, item.Observed)
 			}

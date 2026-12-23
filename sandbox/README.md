@@ -1,0 +1,28 @@
+# Live check
+
+Terraform for a small, short-lived estate with at least one of almost everything bornage reads. Use it to compare bornage with real AWS answers. It costs well under one US dollar for a few hours. Destroy it the same day.
+
+Nothing accepts traffic from the internet. The one rule open to the world sits on an internal load balancer.
+
+```sh
+cd sandbox
+bornage policy -t TARGET > policy.json
+cat > local.auto.tfvars <<'VARS'
+profile     = "a profile that may create resources"
+account     = "000000000000"
+policy_file = "policy.json"
+principal   = "ARN of the role you are signed in with"
+VARS
+terraform init
+terraform apply
+cd ..
+pip install jmespath
+python3 scripts/live_check.py TARGET
+cd sandbox && terraform destroy
+```
+
+`live_check.py` reads every operation with the AWS CLI, with bornage and, if the target has a connection, through Steampipe. It prints counts and field names, never an ID.
+
+- `tags` and `instance_profile` help in organizations that require them.
+- `extra_security_groups = 1005` checks a list longer than one page. Security groups are free.
+- The state and `*.tfvars` are ignored by Git. The state holds a throwaway certificate key.

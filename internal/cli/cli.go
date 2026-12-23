@@ -95,6 +95,10 @@ func run(ctx context.Context, args []string, a *app, stderr io.Writer) int {
 				message = known
 			}
 		}
+		var field *engine.FieldError
+		if errors.As(err, &field) {
+			message = field
+		}
 		fmt.Fprintln(stderr, "bornage:", message)
 		return 2
 	}
@@ -427,9 +431,9 @@ func (a *app) open(path string) (*engine.Snapshot, error) {
 
 func (a *app) opsCmd() *cobra.Command {
 	return &cobra.Command{
-		Use: "ops [SERVICE OPERATION]", Short: "List readable operations, or the fields of one",
+		Use: "ops [SERVICE [OPERATION]]", Short: "List readable operations, or the fields of one",
 		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) != 0 && len(args) != 2 {
+			if len(args) > 2 {
 				return errUsage
 			}
 			return nil

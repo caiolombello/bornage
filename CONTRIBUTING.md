@@ -8,13 +8,14 @@ go test -race ./...
 scripts/offline.sh
 ```
 
-Tests run against synthetic data. Never commit real account IDs, names or output, and never point tests at AWS.
+Tests run against synthetic data. Never commit real account IDs, names or output, and never point the test suite at AWS.
 
 ## Add an operation
 
 1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text.
 2. Add a raw-shaped response to `internal/fixture/data.go`. Put `Secret` in the fields that must be dropped.
-3. Check it against upstream: `pip install botocore==1.45.7`, then `python3 scripts/check_upstream.py`.
+3. Run the new operation against a real account if you have one. [sandbox](sandbox/README.md) and `scripts/live_check.py` help.
+4. Check it against upstream: `pip install botocore==1.45.7`, then `python3 scripts/check_upstream.py`.
 
 Explain in the pull request why each field is safe to show.
 
