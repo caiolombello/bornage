@@ -7,7 +7,7 @@ description: Read AWS inventory with the bornage CLI. Use when asked which AWS r
 
 Read-only AWS inventory for targets the operator configured. A target is one account and one Region. What no target covers cannot be read, so say that.
 
-If you know the target, start with the question. Do not list targets, operations or fields first: a wrong name returns the valid ones. If you do not know it, run `bornage target list`. Repeat `-t` to read several targets at once.
+If you were given a target, read only that one and start with the question. Other configured targets are other accounts or Regions: their resources are not part of the answer. Do not list targets, operations or fields first: a wrong name returns the valid ones. If you were given no target, run `bornage target list`. For a question about several targets, repeat `-t`.
 
 - How many: `bornage aws -t TARGET ec2 describe-instances --count-by instance_state`
 - Which: `bornage aws -t TARGET ec2 describe-volumes --where 'state!=in-use' --fields size,create_time`
