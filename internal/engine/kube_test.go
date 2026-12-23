@@ -681,28 +681,30 @@ func TestPodIdentityNeedsAConfirmedNode(t *testing.T) {
 // The policy without --optional denies two reads. This is what a linked
 // cluster looks like for most people, so it is neither partial nor silent.
 func TestLinkedClusterWithoutTheOptionalPermissions(t *testing.T) {
-	aws := estate{roleDetails: "!access_denied", "ec2 describe-instances": `{"instance_id":"i-0123456789abcdef0","eks_cluster_name":"platform"}`}
-	run := kubernetes{"nodes": `{"metadata":{"name":"n"},"spec":{"providerID":"aws:///us-east-1a/i-0123456789abcdef0"}}`, "serviceaccounts": named1("shop", "web", ""),
-		"pods": named1("shop", "a", `,"spec":{"nodeName":"n","serviceAccountName":"web","hostPID":true}`)}.run(t, aws)
-	e := setup(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
-		if slices.Contains(a, "eks") && slices.Contains(a, "list-clusters") {
-			return []byte(`{"ids":["platform"],"more":false}`), ""
+	for _, tag := range []string{`"platform"`, `null`} {
+		aws := estate{roleDetails: "!access_denied", "ec2 describe-instances": `{"instance_id":"i-0123456789abcdef0","eks_cluster_name":` + tag + `}`}
+		run := kubernetes{"nodes": `{"metadata":{"name":"n"},"spec":{"providerID":"aws:///us-east-1a/i-0123456789abcdef0"}}`, "serviceaccounts": named1("shop", "web", ""),
+			"pods": named1("shop", "a", `,"spec":{"nodeName":"n","serviceAccountName":"web","hostPID":true}`)}.run(t, aws)
+		e := setup(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
+			if slices.Contains(a, "eks") && slices.Contains(a, "list-clusters") {
+				return []byte(`{"ids":["platform"],"more":false}`), ""
+			}
+			if slices.Contains(a, "list-pod-identity-associations") {
+				return nil, "access_denied"
+			}
+			return run(ctx, tool, a...)
+		})
+		exposed, err1 := e.ExposedInClusters(t.Context(), clusters(t, e, "platform"), nil)
+		trace, err2 := e.TraceCluster(t.Context(), clusters(t, e, "platform"), Trace{ID: "pod/shop/a", Depth: 3})
+		if err := errors.Join(err1, err2); err != nil {
+			t.Fatal(err)
 		}
-		if slices.Contains(a, "list-pod-identity-associations") {
-			return nil, "access_denied"
-		}
-		return run(ctx, tool, a...)
-	})
-	exposed, err1 := e.ExposedInClusters(t.Context(), clusters(t, e, "platform"), nil)
-	trace, err2 := e.TraceCluster(t.Context(), clusters(t, e, "platform"), Trace{ID: "pod/shop/a", Depth: 3})
-	if err := errors.Join(err1, err2); err != nil {
-		t.Fatal(err)
-	}
-	for _, rep := range []report.Report{exposed, trace} {
-		res := rep.Results[0]
-		if rep.Failed() || res.Error != nil || len(res.Sources) > 0 || len(res.NotChecked) > 0 || len(res.Records) == 0 ||
-			!strings.Contains(res.Note, optionalNotes[podIdentity+" access_denied"]) || !strings.Contains(res.Note, optionalNotes[roleDetails+" access_denied"]) || strings.Contains(res.Note, "left out, because") {
-			t.Errorf("%s: %v %v %v\n%s", rep.Operation, code(res), res.Sources, res.NotChecked, res.Note)
+		for _, rep := range []report.Report{exposed, trace} {
+			res := rep.Results[0]
+			if rep.Failed() || res.Error != nil || len(res.Sources) > 0 || len(res.NotChecked) > 0 || len(res.Records) == 0 ||
+				!strings.Contains(res.Note, optionalNotes[podIdentity+" access_denied"]) || !strings.Contains(res.Note, optionalNotes[roleDetails+" access_denied"]) || strings.Contains(res.Note, "left out, because") {
+				t.Errorf("%s: %v %v %v\n%s", rep.Operation, code(res), res.Sources, res.NotChecked, res.Note)
+			}
 		}
 	}
 }
