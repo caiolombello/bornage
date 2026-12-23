@@ -123,7 +123,7 @@ func New(e *engine.Engine, targets []config.Target, o report.Options, version st
 			p["depth"].Minimum, p["depth"].Maximum = &one, &depth
 			p["types"].Items.Enum = anys(engine.TraceTypes())
 		}, s.trace)
-	add(srv, s, "bornage_unused", "Unused", "List volumes, addresses, gateways, load balancers, target groups, interfaces and security groups that nothing uses. Read-only.", true,
+	add(srv, s, "bornage_unused", "Unused", "List volumes, addresses, gateways, load balancers, target groups, interfaces and security groups that nothing uses, with what they cost a month at AWS list price. Read-only.", true,
 		func(p map[string]*jsonschema.Schema) {
 			targetList(p["targets"], names)
 			p["types"].Items.Enum = anys(engine.UnusedTypes())

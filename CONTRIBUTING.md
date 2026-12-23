@@ -25,6 +25,10 @@ Explain in the pull request why each field is safe to show.
 
 Run `scripts/notices.sh` after a dependency change and `python3 scripts/brand.py` after a logo change. CI fails if the generated files are stale.
 
+## Refresh dates and prices
+
+`python3 scripts/runtimes.py` reads the Lambda runtime dates from the AWS documentation. A weekly workflow fails when they change. `python3 scripts/prices.py PROFILE` reads list prices for every Region and needs a profile with `pricing:GetProducts`. Run both before a release and read the diff.
+
 ## Release
 
 Date the section in `CHANGELOG.md` as `## 0.1.0 2026-12-22`, then push the matching `v*` tag. The workflow refuses a version without a dated section, and creates a draft release with those notes for you to review.

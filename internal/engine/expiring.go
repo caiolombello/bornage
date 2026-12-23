@@ -197,6 +197,9 @@ func (x *expiry) supported(kind string, row report.Record, version any, dates re
 	case x.days(extended) <= x.within:
 		x.add(kind, row, nil, version, extended, "extended support ends")
 	default:
+		if charged == "" {
+			charged = ", extended support"
+		}
 		x.add(kind, row, nil, version, standard, "standard support ended"+charged+" until "+extended.UTC().Format(time.DateOnly))
 	}
 }

@@ -60,7 +60,7 @@ func TestExpiring(t *testing.T) {
 		"certificates are denied":  {"certificate", estate{certs: "!access_denied"}, "", "", true},
 		"certificates stop early":  {"certificate", estate{certs: "+" + cert("2027-01-10", "INELIGIBLE", "true")}, "2027-01-10 18 expires and ACM does not renew it", "", true},
 		"cluster, extended":        {"eks_cluster", estate{lists: `"c"`, clusters: `{"name":"c","version":"1.34"}`, eksVersions: versions}, "2026-12-02 -21 standard support ended" + charged + " until 2027-12-02", "", false},
-		"nodes are not charged":    {"eks_nodegroup", estate{lists: `"c"`, "eks list-nodegroups ids": `"n"`, "eks describe-nodegroup": `{"name":"c/n","version":"1.34"}`, eksVersions: versions}, "2026-12-02 -21 standard support ended until 2027-12-02", "", false},
+		"nodes are not charged":    {"eks_nodegroup", estate{lists: `"c"`, "eks list-nodegroups ids": `"n"`, "eks describe-nodegroup": `{"name":"c/n","version":"1.34"}`, eksVersions: versions}, "2026-12-02 -21 standard support ended, extended support until 2027-12-02", "", false},
 		"cluster without a date":   {"eks_cluster", estate{lists: `"c"`, clusters: `{"name":"c","version":"1.99"}`, eksVersions: versions}, "", "No support date known for: kubernetes 1.99.", false},
 		"versions are denied":      {"eks_cluster", estate{lists: `"c"`, clusters: `{"name":"c","version":"1.34"}`, eksVersions: "!access_denied"}, "", "", true},
 		"two part version":         {"db_instance", estate{dbs: db("mysql", "8.0.42"), dbVersions: dates}, "2026-07-31 -145 standard support ended" + charged + " until 2029-07-31", "", false},

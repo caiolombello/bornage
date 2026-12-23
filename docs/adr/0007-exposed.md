@@ -36,5 +36,5 @@ No code was copied.
 - Thirteen more operations and fifteen more actions in `bornage policy`. `bornage policy --exposed` prints only what the command needs. Five operations start with `get`. A test names each one, so that a future `get-secret-value` cannot slip in.
 - In a small account the command took 7 to 9 seconds for 19 reads.
 - What needs a call for each bucket, function or database snapshot stops after 100 of them, as in [ADR 0004](0004-read-in-steps.md), and is left out of `bornage snapshot` unless named.
-- Not seen: network ACLs, firewalls, VPC Block Public Access, object permissions, CloudFront, API Gateway, managed prefix lists, and ranges a little smaller than the whole internet. A private server behind a public load balancer shows only as its security group.
+- Not seen: network ACLs, firewalls, VPC Block Public Access, object permissions, CloudFront, API Gateway, managed prefix lists, and ranges a little smaller than the whole internet. Targets behind a load balancer [came in 0.6.0](0008-what-changes-ends-and-costs.md).
 - IAM is left out for now. The age of access keys may [come next](../roadmap.md). Permissions and escalation paths will not, because [Prowler](https://github.com/prowler-cloud/prowler), [Cloudsplaining](https://github.com/salesforce/cloudsplaining) and [pathfinding.cloud](https://pathfinding.cloud) go deep there.

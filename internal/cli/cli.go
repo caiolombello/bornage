@@ -349,7 +349,11 @@ func (a *app) unusedCmd() *cobra.Command {
 It does not see launch templates, other accounts or other Regions, so check
 before you delete. A type is listed under "not_checked" when a read it depends
 on failed or stopped early. At most 20 records per type are listed. Name a
-type to list all of it.`,
+type to list all of it.
+
+monthly_usd is the AWS list price of the resource alone, from a table that
+ships with bornage. It leaves out IOPS, throughput, traffic, discounts and tax,
+and is empty when the price is not known. The total covers every match.`,
 		Example: `  bornage unused -t lab-east
   bornage unused -g sandbox volume elastic_ip`,
 		ValidArgs: engine.UnusedTypes(),
@@ -680,7 +684,8 @@ func (a *app) policyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, for trace and unused, for exposed, or for expiring. With targets selected it is limited to their Regions.
+operations, for trace and unused, for exposed, or for expiring. With targets
+selected it is limited to their Regions.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"

@@ -58,6 +58,21 @@ def answer(state, action, params):
         rows = "".join(f"<member><TargetGroupName>tg-{i}</TargetGroupName><TargetType>ip</TargetType><Protocol>HTTP</Protocol><Port>80</Port>"
                        f"<TargetGroupArn>arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT}:targetgroup/tg-{i}/{i:016x}</TargetGroupArn></member>" for i in ids)
         return xml(action, f"<TargetGroups>{rows}</TargetGroups>" + (f"<NextMarker>{token}</NextMarker>" if token else ""))
+    if action == "DescribeTargetHealth":  # one target of each kind
+        targets = [("i-00000000000000001", 80), ("10.0.0.9", 8080), (f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:f0", None)]
+        rows = "".join(f"<member><Target><Id>{i}</Id>{f'<Port>{port}</Port>' if port else ''}</Target><TargetHealth><State>healthy</State></TargetHealth></member>" for i, port in targets)
+        return xml(action, f"<TargetHealthDescriptions>{rows}</TargetHealthDescriptions>")
+    if action == "DescribeDBMajorEngineVersions":  # AWS leaves the dates out for some engines
+        lifecycle = "<LifecycleSupportName>open-source-rds-standard-support</LifecycleSupportName><LifecycleSupportEndDate>2020-02-29T00:00:00Z</LifecycleSupportEndDate>"
+        return xml(action, "<DBMajorEngineVersions><DBMajorEngineVersion><Engine>postgres</Engine><MajorEngineVersion>13</MajorEngineVersion><SupportedEngineLifecycles>"
+                   f"<SupportedEngineLifecycle>{lifecycle}</SupportedEngineLifecycle></SupportedEngineLifecycles></DBMajorEngineVersion>"
+                   "<DBMajorEngineVersion><Engine>custom-oracle-ee</Engine><MajorEngineVersion>19</MajorEngineVersion></DBMajorEngineVersion></DBMajorEngineVersions>")
+    if action == "DescribeDBInstances":
+        return xml(action, f"<DBInstances><DBInstance><DBInstanceIdentifier>db</DBInstanceIdentifier><DBInstanceArn>arn:aws:rds:us-east-1:{ACCOUNT}:db:db</DBInstanceArn>"
+                   "<Engine>postgres</Engine><EngineVersion>13.9</EngineVersion></DBInstance></DBInstances>")
+    if action == "DescribeClusterVersions":
+        assert params["query"].get("includeAll") == ["true"], params
+        return json.dumps({"clusterVersions": [{"clusterVersion": "1.35", "versionStatus": "STANDARD_SUPPORT", "endOfStandardSupportDate": 1577836800, "endOfExtendedSupportDate": 1609459200}]})
     if action == "ListCertificates":
         ids, token = page(state, params, "MaxItems", 1000)
         rows = [{"CertificateArn": f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/00000000-0000-0000-0000-{i:012x}", "DomainName": "example.com",
@@ -155,6 +170,8 @@ def rest(service, path, query):
         return "ListFindings" if "finding" in path else "ListAnalyzers", []
     if service == "lambda" and path.rstrip("/").endswith("/urls"):
         return "ListFunctionUrlConfigs", [path.split("/functions/")[1].split("/")[0]]
+    if service == "eks" and path.startswith("/cluster-versions"):
+        return "DescribeClusterVersions", []
     if service == "eks":
         names = [unquote(p) for p in path.strip("/").split("/")][1:]
         return {0: "ListClusters", 1: "DescribeCluster", 2: "ListNodegroups", 3: "DescribeNodegroup"}[len(names)], names[::2]
@@ -292,17 +309,30 @@ def main():
             want = {"bucket": 3, "snapshot": 1, "image": 3, "function": 3, "db_snapshot": 3, "db_cluster_snapshot": 3, "resource_policy": 3}
             return code == 0 and kinds == want and why == "public through bucket policy and access list for everyone", f"exit {code}, error {error}, {kinds}, {result.get('sources')}"
 
+        def expiring():
+            """The support dates in both formats AWS uses, joined to what runs."""
+            _, result, error, code, _ = run(home, real, ["expiring", "-t", "lab", "eks_cluster", "db_instance"], items=1)
+            got = [(r["type"], r["version"], r["date"]) for r in result["records"]]
+            return code == 0 and got == [("db_instance", "postgres 13.9", "2020-02-29"), ("eks_cluster", "1.35", "2021-01-01")], f"exit {code}, error {error}, {got}"
+
+        def targets():
+            _, result, error, code, _ = run(home, real, ["aws", "-t", "lab", "elbv2", "describe-target-health"], items=1)
+            r = result["records"][0]
+            got = [r[k] for k in ("instance_ids", "ip_addresses", "function_names", "ports", "states")]
+            return code == 0 and got == [["i-00000000000000001"], ["10.0.0.9"], ["f0"], ["80", "8080"], ["healthy"]], f"exit {code}, error {error}, {got}"
+
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
                  for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
         cases += [(lists, (tuple(c.split()), items, want, cut)) for c, items, want, cut in (
             ("elbv2 describe-listeners", 5, 5, False), ("elbv2 describe-listeners", CALLS + 5, CALLS, True),
+            ("elbv2 describe-target-health", 5, 5, False), ("elbv2 describe-target-health", CALLS + 5, CALLS, True),
             ("ecs describe-clusters", CALLS + 5, CALLS + 5, False), ("ecs describe-services", 12, 144, False),
             ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("s3api list-buckets", 5, 5, False),
             ("s3api get-public-access-block", CALLS + 5, CALLS, True), ("s3api get-bucket-policy-status", 5, 5, False), ("s3api get-bucket-acl", 5, 5, False),
             ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False))]
         cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog]
-        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ())]
+        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ())]
         cases = [c for c in cases if all(word in f"{c[0].__name__} {c[1]}" for word in sys.argv[1:])]
         failed = 0
         with ThreadPoolExecutor(max(2, os.cpu_count() // 3)) as pool:

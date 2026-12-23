@@ -37,3 +37,4 @@ show query -t lab-east "select volume_id, size from aws_ebs_volume where state =
 show trace -t lab-east sg-26709591c03e9cd19
 show unused -t lab-east
 show exposed -t lab-east
+show expiring -t lab-east

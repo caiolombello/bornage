@@ -123,6 +123,9 @@ func value(res *report.Result, records []report.Record) {
 	}
 	total = cents(total)
 	res.MonthlyUSD = &total
+	if total == 0 && unknown == 0 {
+		return
+	}
 	res.Note += " Prices are the AWS list prices of " + prices.AsOf + " for the resource alone, without IOPS, throughput, traffic, discounts or tax."
 	if unknown > 0 {
 		res.Note += fmt.Sprintf(" No price is known for %d of them.", unknown)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 2026-12-23
+
+- `bornage exposed --save FILE` keeps what it found, and `--since FILE` lists what is new, changed or gone since then
+- `exposed` lists what answers behind an open load balancer: instances, functions, addresses and other load balancers. `trace` follows a target group to them too, at the price of one more call for each group
+- `bornage expiring` lists certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended
+- `unused` shows `monthly_usd`, the AWS list price of each resource, and the total. The prices ship with bornage and need no permission. [What they leave out](docs/adr/0008-what-changes-ends-and-costs.md)
+- Three more operations: load balancer target health, EKS versions and RDS engine versions. Interfaces report `private_ip_addresses`
+- The MCP server has a `bornage_expiring` tool, and `bornage policy --expiring` prints what the command needs
+- `bornage policy` needs to be applied again: it holds three new actions
+
 ## 0.5.0 2026-12-23
 
 - `bornage exposed` lists what is open to the internet or to every AWS account: buckets, EBS and RDS snapshots, images, instances and other public addresses, databases, load balancers, function URLs, EKS endpoints and security groups. It joins the open rule with the public address and the route, and [names what it could not judge](docs/adr/0007-exposed.md)
