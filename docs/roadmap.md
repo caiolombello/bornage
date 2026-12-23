@@ -10,7 +10,9 @@ The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left
 
 ## Checked so far
 
-On 2026-12-23 all twenty-five operations returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer with a certificate, databases, an ECS service without tasks, an EKS cluster with an empty node group and a bucket.
+On 2026-12-23 all thirty-eight operations returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer, a database with a snapshot, instances, an image, a function URL, buckets and an access analyzer. The certificate, listener, ECS and EKS reads were compared earlier that day, when the sandbox held those.
+
+In the same account `exposed` listed the one instance that was open over IPv4 and IPv6 and the one open security group without an address behind it. It listed neither the guarded instances nor the private buckets, snapshots, image, database and function. The account blocks public buckets and public snapshots, so those findings, and the ones for load balancers, databases, function URLs, EKS and Access Analyzer, have only been tested with synthetic data.
 
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
