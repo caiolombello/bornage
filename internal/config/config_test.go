@@ -127,3 +127,52 @@ func TestScopeErrorListsAreCapped(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClusters(t *testing.T) {
+	const uid = "0f0e0d0c-0b0a-4908-8706-050403020100"
+	const cluster = `{"name":"k","context":"arn:aws:eks:us-east-1:111111111111:cluster/k","uid":"` + uid + `"}`
+	with := func(more string) string { return strings.TrimSuffix(cluster, "}") + more + "}" }
+	for name, ok := range map[string]string{
+		"alone":  `{"version":1,"targets":[],"clusters":[` + cluster + `]}`,
+		"linked": wrap(target, `,"clusters":[`+with(`,"target":"a","eks_cluster":"k","kubeconfig":"/home/x/.kube/other"`)+`]`),
+	} {
+		c, err := Parse([]byte(ok))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if linked := c.Linked(c.Clusters[0]); (linked != nil) != (name == "linked") {
+			t.Error(name, linked)
+		}
+	}
+	for name, bad := range map[string]string{
+		"no context":            `{"name":"k","uid":"` + uid + `"}`,
+		"no uid":                `{"name":"k","context":"k"}`,
+		"flag as context":       strings.Replace(cluster, "arn:aws", "--arn", 1),
+		"space in context":      strings.Replace(cluster, "arn:aws", "arn aws", 1),
+		"upper case uid":        strings.Replace(cluster, "0f0e0d0c", "0F0E0D0C", 1),
+		"relative kubeconfig":   with(`,"kubeconfig":"config"`),
+		"traversal":             with(`,"kubeconfig":"/a/../b"`),
+		"unknown target":        with(`,"target":"zzz"`),
+		"EKS without a target":  with(`,"eks_cluster":"k"`),
+		"flag as EKS cluster":   with(`,"target":"a","eks_cluster":"--debug"`),
+		"unknown key":           with(`,"token":"x"`),
+		"the same name twice":   cluster + "," + cluster,
+		"name with a line feed": strings.Replace(cluster, `"name":"k"`, `"name":"k\n"`, 1),
+	} {
+		if _, err := Parse([]byte(wrap(target, `,"clusters":[`+bad+`]`))); err != ErrInvalid {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	c, err := Parse([]byte(wrap(target, `,"clusters":[`+cluster+","+strings.Replace(cluster, `"name":"k"`, `"name":"l"`, 1)+`]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.SelectClusters([]string{"l", "k"}); err != nil || got[0].Name != "l" || got[1].Name != "k" {
+		t.Error(got, err)
+	}
+	for _, bad := range [][]string{nil, {"*"}, {"k", "k"}, {"nope"}, {"a"}, make([]string, 17)} {
+		if _, err := c.SelectClusters(bad); !errors.Is(err, ErrClusters) || strings.Contains(err.Error(), "nope") || !strings.Contains(err.Error(), "Clusters: k, l") {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+}

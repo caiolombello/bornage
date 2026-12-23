@@ -85,6 +85,8 @@ type Op struct {
 	Table   string  // Steampipe table, empty when not available through SQL
 	Action  string  // IAM action required
 	Fields  []Field // Fields[0] is the item key
+	// Kube is set for what comes from a Kubernetes cluster instead of AWS.
+	Kube *KubeList
 }
 
 func (o *Op) Name() string { return o.Service + " " + o.Command }
@@ -243,6 +245,7 @@ var Ops = []Op{
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Ref: "subnet"},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
 			{Name: "security_group_ids", Path: "SecurityGroups[].GroupId", Kind: ID, List: true, Ref: "security_group"},
+			{Name: "eks_cluster_name", Path: "(Tags[?Key=='aws:eks:cluster-name'||Key=='eks:eks-cluster-name'].Value)[0]", Kind: Slug},
 			{Name: "imds_v1", Path: "MetadataOptions.HttpEndpoint=='enabled'&&MetadataOptions.HttpTokens=='optional'", Kind: Bool},
 		},
 	},
@@ -461,10 +464,29 @@ var Ops = []Op{
 			{Name: "type", Path: "Type", Kind: Slug, Default: true},
 			{Name: "scheme", Path: "Scheme", Kind: Slug, Default: true},
 			{Name: "state_code", Path: "State.Code", Kind: Slug, Default: true},
+			{Name: "dns_name", Path: "DNSName", Kind: Domain},
 			{Name: "created_time", Path: "CreatedTime", Kind: Time},
 			{Name: "vpc_id", Path: "VpcId", Kind: ID, Ref: "vpc"},
 			{Name: "subnet_ids", Path: "AvailabilityZones[].SubnetId", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "security_group_ids", Path: "SecurityGroups[]", Kind: ID, List: true, Ref: "security_group"},
+		},
+	},
+	{
+		// The older kind, which Kubernetes still creates for a Service unless
+		// the AWS Load Balancer Controller is installed. The answer names no
+		// account, like the one for buckets.
+		Service: "elb", Command: "describe-load-balancers", Node: "classic_load_balancer", Items: "LoadBalancerDescriptions",
+		Action: "elasticloadbalancing:DescribeLoadBalancers", NativePageSize: true,
+		Fields: []Field{
+			{Name: "name", Path: "LoadBalancerName", Kind: Slug, Default: true},
+			{Name: "scheme", Path: "Scheme", Kind: Slug, Default: true},
+			{Name: "ports", Path: "ListenerDescriptions[].Listener.join('/',['tcp',to_string(LoadBalancerPort)])", Kind: Slug, List: true, Default: true},
+			{Name: "dns_name", Path: "DNSName", Kind: Domain},
+			{Name: "created_time", Path: "CreatedTime", Kind: Time},
+			{Name: "vpc_id", Path: "VPCId", Kind: ID, Ref: "vpc"},
+			{Name: "subnet_ids", Path: "Subnets[]", Kind: ID, List: true, Ref: "subnet"},
+			{Name: "security_group_ids", Path: "SecurityGroups[]", Kind: ID, List: true, Ref: "security_group"},
+			{Name: "instance_ids", Path: "Instances[].InstanceId", Kind: ID, List: true, Ref: "instance", Default: true},
 		},
 	},
 	{
@@ -675,6 +697,25 @@ var Ops = []Op{
 			{Name: "role_name", Path: "nodeRole", Kind: IAMName, Ref: "role"},
 			{Name: "subnet_ids", Path: "subnets[]", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "auto_scaling_group_names", Path: "resources.autoScalingGroups[].name", Kind: Text, List: true, Ref: "auto_scaling_group"},
+		},
+	},
+	{
+		// One of the two ways a pod gets an IAM role. The other is an
+		// annotation in the cluster. Only read for a cluster that is linked to
+		// its target, so it has no references of its own.
+		Service: "eks", Command: "describe-pod-identity-association", Node: "pod_identity", Items: "[association]",
+		Owner: "associationArn", Action: "eks:DescribePodIdentityAssociation", Unpaged: true, OnRequest: true, Optional: true,
+		Steps: []Step{
+			{Command: "list-clusters", Items: "clusters[]", Flag: "--cluster-name", Action: "eks:ListClusters"},
+			{Command: "list-pod-identity-associations", Items: "associations[].associationId", Flag: "--association-id", Action: "eks:ListPodIdentityAssociations"},
+		},
+		Fields: []Field{
+			{Name: "association_id", Path: "associationId", Kind: Slug, Default: true},
+			{Name: "cluster_name", Path: "clusterName", Kind: Slug, Default: true},
+			{Name: "namespace", Path: "namespace", Kind: Slug, Default: true},
+			{Name: "service_account", Path: "serviceAccount", Kind: Slug, Default: true},
+			{Name: "role_name", Path: "roleArn", Kind: IAMName, Default: true},
+			{Name: "target_role_arn", Path: "targetRoleArn", Kind: ARN},
 		},
 	},
 	{

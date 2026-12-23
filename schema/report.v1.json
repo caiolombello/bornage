@@ -11,7 +11,7 @@
     "finished_at": { "type": "string", "description": "UTC time the report was written. It is not the age of the data." },
     "freshness": {
       "enum": ["live", "may_be_cached", "local"],
-      "description": "live: read from the AWS API in this run. may_be_cached: read through Steampipe. local: no AWS data."
+      "description": "live: read from AWS or the cluster in this run. may_be_cached: read through Steampipe. local: no such data."
     },
     "filter": { "type": "array", "items": { "type": "string" }, "description": "Filters applied, all must match." },
     "count_by": { "type": "string" },
@@ -45,7 +45,14 @@
             "target": { "type": "string" },
             "account": { "type": "string", "pattern": "^[0-9]{12}$" },
             "region": { "type": "string" }
-          }
+          },
+          "description": "The AWS target. With a cluster it is the target that the cluster is linked to."
+        },
+        "cluster": {
+          "type": "object",
+          "required": ["name"],
+          "properties": { "name": { "type": "string" } },
+          "description": "The Kubernetes cluster that the records come from."
         },
         "error": { "$ref": "#/$defs/problem" },
         "observed": { "type": "integer", "minimum": 0, "description": "Rows read and validated before filters." },

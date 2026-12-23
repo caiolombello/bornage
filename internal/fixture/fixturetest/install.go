@@ -17,6 +17,15 @@ const Config = `{"version":1,"targets":[
 {"name":"wrong-role","profile":"lab","account":"111111111111","region":"us-east-1","role":"Administrator"},
 {"name":"wrong-account","profile":"lab","account":"999999999999","region":"us-east-1","role":"BornageReadOnly"},
 {"name":"unknown-profile","profile":"nope","account":"111111111111","region":"us-east-1","role":"BornageReadOnly"}],
+"clusters":[
+{"name":"platform","context":"platform","uid":"0f0e0d0c-0b0a-4908-8706-050403020100","target":"lab-east","eks_cluster":"platform"},
+{"name":"plain","context":"platform","uid":"0f0e0d0c-0b0a-4908-8706-050403020100"},
+{"name":"wrong-uid","context":"platform","uid":"ffffffff-0b0a-4908-8706-050403020100"},
+{"name":"wrong-eks","context":"platform","uid":"0f0e0d0c-0b0a-4908-8706-050403020100","target":"lab-east","eks_cluster":"other"},
+{"name":"no-aws","context":"platform","uid":"0f0e0d0c-0b0a-4908-8706-050403020100","target":"wrong-role"},
+{"name":"forbidden","context":"forbidden","uid":"0f0e0d0c-0b0a-4908-8706-050403020100"},
+{"name":"signed-out","context":"signed-out","uid":"0f0e0d0c-0b0a-4908-8706-050403020100"},
+{"name":"no-context","context":"nope","uid":"0f0e0d0c-0b0a-4908-8706-050403020100"}],
 "groups":{"sandbox":["lab-east","demo-west"]}}`
 
 var build = sync.OnceValues(func() ([]byte, error) {
@@ -41,7 +50,7 @@ func Install(t *testing.T) string {
 		t.Fatalf("%v: %s", err, data)
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"aws", "steampipe"} {
+	for _, name := range []string{"aws", "steampipe", "kubectl"} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -57,5 +66,6 @@ func Install(t *testing.T) string {
 	t.Setenv("AWS_PROFILE", "DO_NOT_PRINT")
 	t.Setenv("AWS_ENDPOINT_URL", "https://DO_NOT_PRINT.invalid")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "DO_NOT_PRINT")
+	t.Setenv("KUBECONFIG", "/DO_NOT_PRINT")
 	return path
 }

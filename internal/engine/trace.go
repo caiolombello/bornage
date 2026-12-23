@@ -46,13 +46,26 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (
 		return report.Report{}, err
 	}
 	t := targets[0]
-	audit, err := e.audit("trace", targets)
+	return e.traced(ctx, in, report.Result{Scope: scope(t)}, func(ctx context.Context, res *report.Result) *graph {
+		if code := e.attest(ctx, t); code != "" {
+			res.Error = problem(code)
+			return nil
+		}
+		return e.graph(ctx, t, graphOps())
+	}, func(n node) bool { return n.id == m[2] && (m[1] == "" || m[1] == n.kind) },
+		// An ID of EC2 or a type that is named cannot be a role that was not read.
+		m[1] == "role" || (m[1] == "" && !catalog.IsID(m[2])))
+}
+
+// traced walks the graph that load returns from the one node that is meant.
+// maybeRole tells whether that could be a role.
+func (e *Engine) traced(ctx context.Context, in Trace, res report.Result, load func(context.Context, *report.Result) *graph, meant func(node) bool, maybeRole bool) (report.Report, error) {
+	audit, err := e.audit("trace")
 	if err != nil {
 		return report.Report{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	res := report.Result{Scope: scope(t)}
 	rep := report.Report{Operation: "trace", Freshness: "live"}
 	for _, kind := range in.Types {
 		rep.Filter = append(rep.Filter, "type="+kind)
@@ -61,15 +74,14 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (
 		rep.Results = []report.Result{res}
 		return rep, audit(rep)
 	}
-	if code := e.attest(ctx, t); code != "" {
-		res.Error = problem(code)
+	g := load(ctx, &res)
+	if g == nil {
 		return finish()
 	}
-	g := e.graph(ctx, t, graphOps())
 	g.account(&res)
 	var starts []node
 	for n := range g.known {
-		if n.id == m[2] && (m[1] == "" || m[1] == n.kind) {
+		if meant(n) {
 			starts = append(starts, n)
 		}
 	}
@@ -83,8 +95,7 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (
 	if len(starts) == 0 {
 		// Absence only means something when every read was complete.
 		res.Error = problem("not_found")
-		// An ID of EC2 or a type that is named cannot be a role that was not read.
-		if role := m[1] == "role" || (m[1] == "" && !catalog.IsID(m[2])); len(res.Sources) > 0 || (role && slices.ContainsFunc(g.reads, declined)) {
+		if len(res.Sources) > 0 || (maybeRole && slices.ContainsFunc(g.reads, declined)) {
 			res.Error = problem("search_incomplete")
 		}
 		return finish()
@@ -121,6 +132,7 @@ const (
 var optionalNotes = map[string]string{
 	roleDetails + " access_denied": "What IAM roles allow was not read, because that needs iam:GetAccountAuthorizationDetails. bornage policy --optional includes it.",
 	idleReads + " access_denied":   "What AWS Compute Optimizer calls idle was not read, because that needs compute-optimizer:GetIdleRecommendations. bornage policy --optional includes it.",
+	podIdentity + " access_denied": "Roles from EKS Pod Identity were not read, because that needs eks:ListPodIdentityAssociations and eks:DescribePodIdentityAssociation. bornage policy --optional includes them.",
 	idleReads + " not_enabled":     "What AWS Compute Optimizer calls idle was not read, because this account has not turned it on. AWS does not charge for it.",
 }
 

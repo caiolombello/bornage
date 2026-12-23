@@ -68,6 +68,8 @@ var unusedRules = []unusedRule{
 			kind, _ := r.Get("type").(string)
 			return "load_balancer/" + kind, 1
 		}},
+	{node: "classic_load_balancer", why: "no registered instance", idle: empty("instance_ids"),
+		cost: func(*graph, string, report.Record) any { return nil }},
 	{node: "target_group", why: "no load balancer, Auto Scaling group or ECS service", idle: empty("load_balancer_names"), references: true},
 	{node: "network_interface", why: "not attached", idle: is("status", "available")},
 	{node: "internet_gateway", name: "name", why: "not attached to a VPC", idle: empty("vpc_ids")},

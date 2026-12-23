@@ -18,6 +18,15 @@
       "connection": "demo_west"
     }
   ],
+  "clusters": [
+    {
+      "name": "platform",
+      "context": "platform",
+      "uid": "0f0e0d0c-0b0a-4908-8706-050403020100",
+      "target": "lab-east",
+      "eks_cluster": "platform"
+    }
+  ],
   "groups": {
     "sandbox": ["lab-east", "demo-west"]
   }

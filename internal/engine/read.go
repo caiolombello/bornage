@@ -27,6 +27,7 @@ type read struct {
 	sql    bool
 	lists  *lists            // shared between reads of one run, may be nil
 	only   func(string) bool // skips values of the last step, may be nil
+	parent string            // the only value of the first step to go on with, when set
 	public bool              // limits the list to what everyone may use, see catalog.Op.Public
 	// partial keeps what was read when AWS denies some of the calls, together
 	// with the error. For readers that treat the rest as unknown.
@@ -40,7 +41,13 @@ func decode(data []byte, v any) bool {
 }
 
 func (e *Engine) aws(ctx context.Context, t config.Target, args ...string) ([]byte, string) {
-	// Reads fan out into calls, so the limit on processes applies here.
+	return e.start(ctx, "aws", append([]string{"--profile", t.Profile, "--region", t.Region,
+		"--output", "json", "--no-cli-pager", "--no-cli-auto-prompt"}, args...)...)
+}
+
+// start runs an adapter. Reads fan out into calls, so the limit on processes
+// applies here.
+func (e *Engine) start(ctx context.Context, tool string, args ...string) ([]byte, string) {
 	if e.slots != nil {
 		select {
 		case e.slots <- struct{}{}:
@@ -49,8 +56,7 @@ func (e *Engine) aws(ctx context.Context, t config.Target, args ...string) ([]by
 			return nil, "deadline_or_cancelled"
 		}
 	}
-	return e.run(ctx, "aws", append([]string{"--profile", t.Profile, "--region", t.Region,
-		"--output", "json", "--no-cli-pager", "--no-cli-auto-prompt"}, args...)...)
+	return e.run(ctx, tool, args...)
 }
 
 // attest confirms that the profile resolves to the configured account and
@@ -121,15 +127,21 @@ func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report
 		}
 		out, more = append(out, parts[i]...), more || cut[i]
 	}
-	// The service does not promise an order. Sort so budgets keep the same prefix.
-	key := r.op.Key().Name
-	slices.SortStableFunc(out, func(a, b report.Record) int {
+	out, cutOff := sorted(out, r.op)
+	return out, more || cutOff, code
+}
+
+// sorted orders rows by key, because the source does not promise an order and
+// budgets should keep the same prefix. It also applies the limit.
+func sorted(rows []report.Record, op *catalog.Op) ([]report.Record, bool) {
+	key := op.Key().Name
+	slices.SortStableFunc(rows, func(a, b report.Record) int {
 		return strings.Compare(a.Get(key).(string), b.Get(key).(string))
 	})
-	if len(out) > sourceLimit {
-		return out[:sourceLimit], true, code
+	if len(rows) > sourceLimit {
+		return rows[:sourceLimit], true
 	}
-	return out, more, code
+	return rows, false
 }
 
 // fixed fills the target into the arguments that the catalog declares.

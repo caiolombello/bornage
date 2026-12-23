@@ -71,8 +71,9 @@ func graphOps() []*catalog.Op {
 }
 
 // TraceOperations returns what trace and unused read, for policy generation.
+// It includes the optional read that a linked cluster adds.
 func TraceOperations() []*catalog.Op {
-	ops := graphOps()
+	ops := append(graphOps(), catalog.Find(podIdentity))
 	for _, op := range unusedOps(unusedRules) {
 		if !slices.Contains(ops, op) {
 			ops = append(ops, op)
@@ -94,10 +95,16 @@ func newGraph(ops []*catalog.Op, rows [][]report.Record, sources []report.Source
 		g.rows[op.Node], g.sources[op.Node] = rows[i], sources[i]
 		for _, row := range rows[i] {
 			from := node{cmp.Or(op.Extends, op.Node), row.Get(op.Key().Name).(string)}
+			if from.id == catalog.Withheld {
+				continue // it could be any of several
+			}
 			g.known[from] = true
 			for j := range op.Fields {
 				if f := &op.Fields[j]; f.Ref != "" {
 					for _, id := range texts(row.Get(f.Name)) {
+						if id == catalog.Withheld {
+							continue
+						}
 						if to := (node{f.Ref, id}); f.Part {
 							g.link(edge{to, from, f.Name, true})
 						} else {
@@ -266,10 +273,14 @@ func digest(res *report.Result, records []report.Record, types []string, keys ..
 
 // survey runs one question about several resource types against each target.
 func (e *Engine) survey(ctx context.Context, name string, targets []config.Target, types, valid []string, one func(context.Context, config.Target) report.Result) (report.Report, error) {
+	return surveyOf(ctx, e, name, targets, func(t config.Target) report.Result { return report.Result{Scope: scope(t)} }, types, valid, one)
+}
+
+func surveyOf[T any](ctx context.Context, e *Engine, name string, items []T, blank func(T) report.Result, types, valid []string, one func(context.Context, T) report.Result) (report.Report, error) {
 	if err := cmp.Or(checkTypes(types, valid), e.limits()); err != nil {
 		return report.Report{}, err
 	}
-	audit, err := e.audit(name, targets)
+	audit, err := e.audit(name)
 	if err != nil {
 		return report.Report{}, err
 	}
@@ -279,12 +290,14 @@ func (e *Engine) survey(ctx context.Context, name string, targets []config.Targe
 	for _, kind := range types {
 		rep.Filter = append(rep.Filter, "type="+kind)
 	}
-	for _, t := range targets { // one at a time, each already reads in parallel
+	for _, item := range items { // one at a time, each already reads in parallel
 		if ctx.Err() != nil {
-			rep.Results = append(rep.Results, report.Result{Scope: scope(t), Error: problem("deadline_or_cancelled")})
+			res := blank(item)
+			res.Error = problem("deadline_or_cancelled")
+			rep.Results = append(rep.Results, res)
 			continue
 		}
-		rep.Results = append(rep.Results, one(ctx, t))
+		rep.Results = append(rep.Results, one(ctx, item))
 	}
 	return rep, audit(rep)
 }

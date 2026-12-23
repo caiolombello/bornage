@@ -16,15 +16,28 @@ import (
 
 func connect(t *testing.T, names ...string) *mcp.ClientSession {
 	t.Helper()
+	return connectClusters(t, nil, names...)
+}
+
+func connectClusters(t *testing.T, clusterNames []string, names ...string) *mcp.ClientSession {
+	t.Helper()
 	cfg, err := config.Load(fixturetest.Install(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	targets, err := cfg.Select(names, nil)
-	if err != nil {
-		t.Fatal(err)
+	var targets []config.Target
+	if len(names) > 0 {
+		if targets, err = cfg.Select(names, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	srv := New(engine.New(cfg, engine.Execute, "mcp"), targets, report.Options{Limit: 50, Bytes: 8192}, "test")
+	var clusters []config.Cluster
+	if len(clusterNames) > 0 {
+		if clusters, err = cfg.SelectClusters(clusterNames); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := New(engine.New(cfg, engine.Execute, "mcp"), targets, clusters, report.Options{Limit: 50, Bytes: 8192}, "test")
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), a, nil)
 	if err != nil {
@@ -143,7 +156,95 @@ func TestHandlerChecksTargetsItself(t *testing.T) {
 			t.Errorf("accepted %v", bad)
 		}
 	}
+	s.clusters = []config.Cluster{{Name: "a"}, {Name: "b"}}
+	for _, bad := range [][]string{{"c"}, {"a", "a"}, {"a", "c"}, {""}} {
+		if _, err := s.pickClusters(bad); err != errTarget {
+			t.Errorf("accepted cluster %v", bad)
+		}
+	}
 	if got, err := s.pick([]string{"b", "a"}); err != nil || got[0].Name != "b" {
 		t.Error(got, err)
+	}
+}
+
+func tools(t *testing.T, cs *mcp.ClientSession) map[string]string {
+	t.Helper()
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, tool := range list.Tools {
+		schema, _ := json.Marshal(tool.InputSchema)
+		out[tool.Name] = tool.Description + string(schema)
+	}
+	return out
+}
+
+func TestClustersOnlyShowWhenServed(t *testing.T) {
+	// A client of a server without clusters pays nothing for them.
+	aws := connect(t, "lab-east")
+	for name, text := range tools(t, aws) {
+		if strings.Contains(strings.ToLower(text), "kube") || strings.Contains(text, `"cluster"`) || strings.Contains(text, `"clusters"`) {
+			t.Error(name, text)
+		}
+	}
+	if strings.Contains(aws.InitializeResult().Instructions, "Kubernetes") {
+		t.Error("the instructions speak of clusters")
+	}
+	if _, failed := call(t, aws, "bornage_exposed", `{"clusters":["platform"]}`); !failed {
+		t.Error("answered for a cluster that is not served")
+	}
+
+	only := connectClusters(t, []string{"platform"})
+	have := tools(t, only)
+	if len(have) != 4 || have["bornage_kube"] == "" || strings.Contains(have["bornage_trace"], `"target":`) || strings.Contains(have["bornage_exposed"], `"targets":`) ||
+		!strings.Contains(have["bornage_trace"], `"required":["id","cluster"]`) || !strings.Contains(have["bornage_exposed"], `"required":["clusters"]`) {
+		t.Error(have)
+	}
+	if got := only.InitializeResult().Instructions; !strings.Contains(got, "Kubernetes clusters: platform.") || strings.Contains(got, "Targets:") {
+		t.Error(got)
+	}
+	for _, args := range []string{`{}`, `{"operation":"kube pods"}`} {
+		if got, failed := call(t, only, "bornage_catalog", args); failed || strings.Contains(got, "0f0e0d0c") {
+			t.Error(args, got)
+		}
+	}
+}
+
+func TestCallsForClusters(t *testing.T) {
+	cs := connectClusters(t, []string{"platform", "wrong-uid"}, "lab-east")
+	for _, tc := range []struct{ tool, args, want string }{
+		{"bornage_catalog", `{}`, `"cluster":"platform","target":"lab-east"`},
+		{"bornage_catalog", `{"operation":"kube pods"}`, `"field":"floating_images"`},
+		{"bornage_kube", `{"clusters":["platform"],"kind":"pods","count_by":"service_account"}`, `"service_account":"shop/web","count":2`},
+		{"bornage_kube", `{"clusters":["platform"],"kind":"nodes","fields":["version"],"limit":1}`, `"returned":1`},
+		{"bornage_kube", `{"clusters":["platform","wrong-uid"],"kind":"nodes"}`, `"cluster_mismatch"`},
+		{"bornage_trace", `{"cluster":"platform","id":"deployment/shop/web"}`, `"id":"storefront-web"`},
+		{"bornage_trace", `{"target":"lab-east","id":"orders"}`, `"via":"security_group_ids"`},
+		{"bornage_exposed", `{"clusters":["platform"],"types":["kube_admin"]}`, `"cluster_access":"full"`},
+		{"bornage_exposed", `{"targets":["lab-east"],"types":["bucket"]}`, `"why":"public through bucket policy"`},
+	} {
+		if got, failed := call(t, cs, tc.tool, tc.args); failed || !strings.Contains(got, tc.want) {
+			t.Errorf("%s %s: %v %s", tc.tool, tc.args, failed, got)
+		}
+	}
+	for _, tc := range [][2]string{
+		{"bornage_kube", `{"clusters":["plain"],"kind":"pods"}`}, // configured, not served
+		{"bornage_kube", `{"clusters":[],"kind":"pods"}`},
+		{"bornage_kube", `{"clusters":["platform"],"kind":"secrets"}`},
+		{"bornage_kube", `{"clusters":["platform"],"kind":"pods","fields":["env"]}`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"kube pods"}`},
+		{"bornage_trace", `{"cluster":"plain","id":"pod/a/b"}`},
+		{"bornage_trace", `{"cluster":"platform","target":"lab-east","id":"pod/a/b"}`},
+		{"bornage_trace", `{"id":"pod/a/b"}`},
+		{"bornage_exposed", `{"clusters":["plain"]}`},
+		{"bornage_exposed", `{"clusters":["platform"],"targets":["lab-east"]}`},
+		{"bornage_exposed", `{"clusters":["platform"],"types":["bucket"]}`},
+		{"bornage_exposed", `{}`},
+	} {
+		if got, failed := call(t, cs, tc[0], tc[1]); !failed {
+			t.Errorf("%s accepted %s: %s", tc[0], tc[1], got)
+		}
 	}
 }

@@ -36,6 +36,9 @@ func (e *Engine) arguments(ctx context.Context, t config.Target, r read) ([][]st
 		var next [][]string
 		last := i == len(r.op.Steps)-1
 		for n, call := range calls {
+			if i == 0 && r.parent != "" {
+				values[n] = slices.DeleteFunc(slices.Clone(values[n]), func(v string) bool { return v != r.parent })
+			}
 			if last && r.only != nil {
 				values[n] = slices.DeleteFunc(slices.Clone(values[n]), func(v string) bool { return !r.only(v) })
 			}

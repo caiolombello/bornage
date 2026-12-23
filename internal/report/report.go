@@ -60,6 +60,12 @@ type Scope struct {
 	Region  string `json:"region"`
 }
 
+// Cluster names the Kubernetes cluster a result comes from. A cluster that is
+// linked to a target also has the scope of that target.
+type Cluster struct {
+	Name string `json:"name"`
+}
+
 type Problem struct {
 	Code      string `json:"code"`
 	Hint      string `json:"hint"`
@@ -76,6 +82,7 @@ type Source struct {
 
 type Result struct {
 	Scope     *Scope   `json:"scope,omitempty"`
+	Cluster   *Cluster `json:"cluster,omitempty"`
 	Error     *Problem `json:"error,omitempty"`
 	Observed  int      `json:"observed"` // rows read and validated
 	Matched   int      `json:"matched"`  // rows left after filters
@@ -241,6 +248,9 @@ func table(r Report) ([]byte, error) {
 		if i > 0 {
 			buf.WriteByte('\n')
 		}
+		if c := item.Cluster; c != nil {
+			fmt.Fprintf(&buf, "▌ %s  cluster\n", c.Name)
+		}
 		if s := item.Scope; s != nil {
 			fmt.Fprintf(&buf, "▌ %s  %s  %s\n", s.Target, s.Account, s.Region)
 		}
@@ -262,7 +272,7 @@ func table(r Report) ([]byte, error) {
 				return nil, err
 			}
 		}
-		if item.Scope != nil && item.Error == nil {
+		if (item.Scope != nil || item.Cluster != nil) && item.Error == nil {
 			unit := "returned"
 			if r.CountBy != "" {
 				unit = "groups"

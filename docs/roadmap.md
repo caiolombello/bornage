@@ -8,6 +8,11 @@ The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left
 - **A Region outside the default partition**, such as GovCloud or China. The patterns accept those ARNs, but no live answer has been read.
 - **Use by someone other than the author.** If you try it, [tell how it went](https://github.com/caiolombello/bornage/issues), including what did not work.
 
+## Next
+
+- **Known vulnerabilities of the images that run**, with the version that fixes them. From the [Trivy Operator](https://github.com/aquasecurity/trivy-operator) or Amazon Inspector when one of them is there, and otherwise from a scanner on your machine. Without any, the report will say that nothing was checked.
+- **What EKS says about an upgrade**, and add-ons that are behind.
+
 ## Under consideration
 
 - **Old access keys.** `iam list-access-keys` shows their age, one call per user. IAM belongs to the whole account while a target is one Region, so several targets would repeat the same answer. The account used for the live checks has no IAM users to compare with.
@@ -22,6 +27,10 @@ Version 0.6.0 added three. The support dates of 61 database engine versions and 
 
 Version 0.7.0 added two. In both Regions all forty-three operations matched the raw answers, again with an administrator role. A separate calculation from the raw policies agreed on which of the 52 roles allow everything. AWS validated the policy with the optional actions, but bornage has not run with that policy alone. The account had no idle recommendations, no stopped resources and nothing open with a role, so those findings have only been tested with synthetic data.
 
+Version 0.8.0 added two AWS operations and 19 kinds of Kubernetes objects. In both Regions all forty-five AWS operations matched the raw answers. The account has no classic load balancer and no EKS cluster, so those two have only run against synthetic data and the fake AWS.
+
+The kinds were compared field by field with a real Kubernetes API server in a local [kind](https://kind.sigs.k8s.io) cluster, by a separate calculation from the raw objects. bornage signed in as a service account that held only the ClusterRole from `bornage policy --kubernetes`. CI repeats this on every change. Gateways and routes were checked once by hand. The join between a cluster and AWS, which needs a real EKS cluster, has only been tested with synthetic data.
+
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
 ## Not planned
@@ -30,6 +39,9 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 
 ## Known limits
 
+- In a cluster, `exposed` does not see ports that a pod opens directly on its node, network policies of Cilium or Calico, admission controllers, or firewalls outside AWS. Only the Gateway API kinds `Gateway` and `HTTPRoute` are read, not those of a service mesh.
+- `cluster_access` looks at full access and at Secrets. The right to create pods or to impersonate someone can lead to the same.
+- `snapshot`, `diff` and `exposed --save` work on targets, not on clusters.
 - Reads stop at 10,000 items per operation and cannot be resumed.
 - Filters on the AWS CLI path run after the read. They reduce output, not API calls.
 - An early target can use the whole record budget. Later targets still show their counts.

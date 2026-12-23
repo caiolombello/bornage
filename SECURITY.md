@@ -4,7 +4,8 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 
 ## What you must provide
 
-- **A dedicated read-only IAM role.** This is the main control. `bornage policy` prints the actions the catalog needs, limited to your Regions. It leaves out two that are optional: with `--optional` the role can read every IAM policy in the account, without a limit on the Region, because IAM has none. Most of the actions support no resource-level restriction, and the rest must cover every bucket and snapshot. It also denies `kms:Decrypt`, because Lambda otherwise returns decrypted environment variables to anyone who may list functions. The Steampipe plugin may need more. Review that separately.
+- **A dedicated read-only IAM role.** This is the main control. `bornage policy` prints the actions the catalog needs, limited to your Regions. It leaves out three that are optional: with `--optional` the role can read every IAM policy in the account, without a limit on the Region, because IAM has none. Most of the actions support no resource-level restriction, and the rest must cover every bucket and snapshot. It also denies `kms:Decrypt`, because Lambda otherwise returns decrypted environment variables to anyone who may list functions. The Steampipe plugin may need more. Review that separately.
+- **A reader for each cluster.** `bornage policy --kubernetes` prints a ClusterRole that may list 19 kinds. Kubernetes cannot hide part of an object, so this user can see environment variables in pods and jobs. bornage drops them, but whoever holds the credentials can read them. Do not point bornage at an administrator context.
 - **A trusted host.** bornage trusts `HOME`, `PATH`, the adapters, the AWS config with its credential helpers, and its own config file.
 - **Isolation from the agent.** An agent with a general shell can run `aws` directly or edit the config. If you rely on bornage as a boundary, give the agent the MCP server or a tool allowlist, and keep the config, the audit log and `PATH` out of its reach.
 
@@ -12,10 +13,10 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 
 | Risk | Control |
 | --- | --- |
-| Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations, five that read whether something is public, and two optional ones for IAM roles and idle resources. Unknown operations stop before any process starts |
-| Reading the wrong account | Explicit targets only. On the AWS CLI path, STS must return the configured account and role before anything else is read |
+| Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations, five that read whether something is public, and two optional ones for IAM roles and idle resources. In a cluster only `kubectl get --raw` with one of 19 fixed list paths. Secrets, ConfigMaps, logs and `exec` have none. Unknown operations stop before any process starts |
+| Reading the wrong account | Explicit targets only. On the AWS CLI path, STS must return the configured account and role before anything else is read. A cluster must have the configured `uid` on its `kube-system` namespace. The current context of kubectl is never used |
 | Flag, shell or SQL injection | Fixed argument lists and no shell. Where one AWS answer feeds the next call, each value must match an ARN or name pattern. SQL is parsed into catalog fields and typed values, then written again. No caller text is forwarded |
-| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, ECS task definitions, the text of IAM policies, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before bornage reads them |
+| Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, ECS task definitions, the text of IAM policies, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before bornage reads them. kubectl cannot do that: whole objects reach the memory of bornage, which keeps only declared fields. Environment variables, arguments, commands, volume sources, user names in bindings and other annotations are dropped there |
 | Leaking diagnostics | Adapter stderr is held in memory to choose an error code, then discarded. Usage errors never repeat your input |
 | Injection through labels | Names outside a plain alphabet become `[withheld]` |
 | Resource exhaustion | 10,000 items per read, 100 calls per step of a read, 32 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
@@ -24,7 +25,7 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 | Edited snapshots and findings | `diff` and `exposed --since` validate every value in a file as strictly as an adapter reply. Files are created with mode 0600 and never overwritten |
 | Unrecorded use | With `audit_log` set, bornage does not run if the log cannot be opened. Entries hold scope, operation, counts and error codes. They hold no records and no filter values |
 
-The MCP server applies the same rules. It serves only the targets chosen at launch, runs one call at a time, cannot write or open files, and does not reveal profile, role or connection names.
+The MCP server applies the same rules. It serves only the targets and clusters chosen at launch, runs one call at a time, cannot write or open files, and does not reveal profile, role or connection names.
 
 ## What it does not solve
 
@@ -35,7 +36,9 @@ The MCP server applies the same rules. It serves only the targets chosen at laun
 - **The audit log is a local file.** The user who runs bornage can alter it. Forward it if you need evidence.
 - **`trace` and `unused` see references, not every dependency.** They follow only the catalog's fields, inside one account and Region. Launch templates are not read, for example. Do not treat an empty `trace` or an entry in `unused` as permission to delete.
 - **`exposed` is not a security audit.** It reads configuration and sends nothing to the resources. It does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. About IAM it only says whether a role allows everything: `not_full` does not mean harmless. An empty list means nothing was found in the types it could judge, and `not_checked` names the others.
-- **Optional reads are tried every time.** Without the permission, `trace` and `exposed` leave a denied `GetAccountAuthorizationDetails` in CloudTrail, and `unused` a denied `GetIdleRecommendations`. Tell whoever watches those events.
+- **`exposed --cluster` reads what Kubernetes was told, not what it enforces.** It does not check admission controllers, whether the network plugin applies network policies, the policies that Cilium or Calico add, firewalls outside AWS, or ports that a pod opens directly on its node. `cluster_access: not_full` can still mean the right to create pods.
+- **A kubeconfig can start programs.** kubectl runs the credential plugin named in it, often `aws eks get-token`. bornage chooses the file and the context, not what they contain.
+- **Optional reads are tried every time.** Without the permission, `trace` and `exposed` leave a denied `GetAccountAuthorizationDetails` in CloudTrail, `unused` a denied `GetIdleRecommendations`, and `trace` and `exposed` of a linked cluster a denied `ListPodIdentityAssociations`. Tell whoever watches those events.
 - **A route is not reachability.** `to_internet` shows where the IPv4 default route leads. Security groups, network ACLs and firewalls are not evaluated.
 - **Shared resources.** Subnets, VPCs, security groups and interfaces may belong to another account through resource sharing. Their `owner_id` is available but not enforced.
 - **End dates and prices can be old.** Lambda dates and list prices ship with bornage and name their day. Update bornage to renew them.
@@ -45,7 +48,7 @@ Behind a corporate proxy or a custom CA the adapters may fail, because those var
 
 ## Supply chain
 
-Releases are built by a [workflow](.github/workflows/release.yml) with pinned actions, checksums, SBOMs and build attestations. [Third-party notices](THIRD_PARTY_NOTICES.txt) cover the linked modules. The AWS CLI and Steampipe are not bundled.
+Releases are built by a [workflow](.github/workflows/release.yml) with pinned actions, checksums, SBOMs and build attestations. [Third-party notices](THIRD_PARTY_NOTICES.txt) cover the linked modules. The AWS CLI, Steampipe and kubectl are not bundled.
 
 ## Reporting a vulnerability
 

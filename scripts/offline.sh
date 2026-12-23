@@ -12,6 +12,7 @@ cd "$root"
 go build -trimpath -o bin/bornage ./cmd/bornage
 go build -trimpath -o bin/fixtures/aws ./fixtures/adapter
 ln -sf aws bin/fixtures/steampipe
+ln -sf aws bin/fixtures/kubectl
 install -m 600 config.example.json "$home/config.json"
 
 bornage() {
@@ -38,3 +39,6 @@ show trace -t lab-east sg-26709591c03e9cd19
 show unused -t lab-east
 show exposed -t lab-east
 show expiring -t lab-east
+show kube -c platform pods --count-by images
+show trace -c platform deployment/shop/web
+show exposed -c platform

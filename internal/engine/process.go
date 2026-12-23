@@ -66,7 +66,9 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LC_ALL=" + locale, "AWS_PAGER=",
 		"AWS_CLI_AUTO_PROMPT=off", "AWS_EC2_METADATA_DISABLED=true", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true",
-		"AWS_RETRY_MODE=standard", "AWS_MAX_ATTEMPTS=3", "STEAMPIPE_UPDATE_CHECK=false"}
+		"AWS_RETRY_MODE=standard", "AWS_MAX_ATTEMPTS=3", "STEAMPIPE_UPDATE_CHECK=false",
+		// The first is for kubectl 1.34 and later, the second for those before.
+		"KUBERC=off", "KUBECTL_KUBERC=false"}
 	// Own process group, so cancellation also reaches credential helpers.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -80,6 +82,9 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 	case out.exceeded:
 		return nil, "adapter_output_limit"
 	case err != nil:
+		if tool == "kubectl" {
+			return nil, classifyCluster(string(diag.buf))
+		}
 		return nil, classify(string(diag.buf))
 	}
 	return out.buf, ""
@@ -87,25 +92,47 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 
 // classify maps known diagnostics to a stable code. The text itself is
 // discarded because it can carry ARNs, request IDs and local paths.
-func classify(stderr string) string {
+func classify(stderr string) string { return diagnosis(stderr, awsDiagnostics) }
+
+// classifyCluster does the same for kubectl. A kubeconfig for EKS starts the
+// AWS CLI to sign in, so a session that ended shows up here as well.
+func classifyCluster(stderr string) string { return diagnosis(stderr, kubeDiagnostics) }
+
+type diagnostic struct {
+	code  string
+	marks []string
+}
+
+var awsDiagnostics = []diagnostic{
+	{"unsupported_tool", []string{"unknown options:", "argument operation: invalid choice", "argument command: invalid choice"}},
+	{"session_expired", []string{"expiredtoken", "token has expired", "sso session", "error loading sso token", "requestexpired", "aws sso login"}},
+	{"access_denied", []string{"unauthorizedoperation", "accessdenied", "not authorized to perform", "authorizationerror"}},
+	{"throttled", []string{"throttling", "requestlimitexceeded", "toomanyrequests", "rate exceeded", "slowdown"}},
+	{"gone", []string{"clusternotfound", "servicenotfound", "loadbalancernotfound", "listenernotfound", "(resourcenotfoundexception)",
+		"(nosuchbucket)", "snapshotnotfound"}},
+	{"not_enabled", []string{"optinrequired"}},
+	{"unset", []string{"nosuchpublicaccessblockconfiguration", "nosuchbucketpolicy"}},
+	{"profile_not_found", []string{"config profile"}},
+	{"credentials_missing", []string{"unable to locate credentials", "no credential providers", "partial credentials"}},
+	{"credentials_rejected", []string{"invalidclienttokenid", "unrecognizedclient", "signaturedoesnotmatch", "authfailure"}},
+	{"network_unreachable", []string{"could not connect to the endpoint", "connect timeout", "name or service not known", "connection was closed", "no such host"}},
+}
+
+var kubeDiagnostics = []diagnostic{
+	{"session_expired", awsDiagnostics[1].marks},
+	{"cluster_credentials", []string{"(unauthorized)", "you must be logged in", "provide credentials", "getting credentials"}},
+	{"context_not_found", []string{"does not exist", "no such file or directory", "invalid configuration", "error loading config"}},
+	{"cluster_denied", []string{"(forbidden)"}},
+	{"not_installed", []string{"(notfound)", "could not find the requested resource"}},
+	{"list_expired", []string{"(expired)", "continue parameter is too old"}},
+	{"throttled", []string{"(toomanyrequests)", "too many requests"}},
+	{"cluster_certificate", []string{"x509:", "failed to verify certificate"}},
+	{"cluster_unreachable", []string{"unable to connect to the server", "was refused", "i/o timeout", "no such host", "no route to host", "handshake timeout"}},
+}
+
+func diagnosis(stderr string, rules []diagnostic) string {
 	s := strings.ToLower(stderr)
-	for _, rule := range []struct {
-		code  string
-		marks []string
-	}{
-		{"unsupported_tool", []string{"unknown options:", "argument operation: invalid choice", "argument command: invalid choice"}},
-		{"session_expired", []string{"expiredtoken", "token has expired", "sso session", "error loading sso token", "requestexpired", "aws sso login"}},
-		{"access_denied", []string{"unauthorizedoperation", "accessdenied", "not authorized to perform", "authorizationerror"}},
-		{"throttled", []string{"throttling", "requestlimitexceeded", "toomanyrequests", "rate exceeded", "slowdown"}},
-		{"gone", []string{"clusternotfound", "servicenotfound", "loadbalancernotfound", "listenernotfound", "(resourcenotfoundexception)",
-			"(nosuchbucket)", "snapshotnotfound"}},
-		{"not_enabled", []string{"optinrequired"}},
-		{"unset", []string{"nosuchpublicaccessblockconfiguration", "nosuchbucketpolicy"}},
-		{"profile_not_found", []string{"config profile"}},
-		{"credentials_missing", []string{"unable to locate credentials", "no credential providers", "partial credentials"}},
-		{"credentials_rejected", []string{"invalidclienttokenid", "unrecognizedclient", "signaturedoesnotmatch", "authfailure"}},
-		{"network_unreachable", []string{"could not connect to the endpoint", "connect timeout", "name or service not known", "connection was closed", "no such host"}},
-	} {
+	for _, rule := range rules {
 		for _, m := range rule.marks {
 			if strings.Contains(s, m) {
 				return rule.code

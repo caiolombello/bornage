@@ -54,6 +54,12 @@ func TestDeniedBeforeAnythingStarts(t *testing.T) {
 		{"query", "select * from aws_vpc"}, {"query", "-t", "expired", "select * from aws_vpc"}, {"query", "-t", "lab-east", "DO_NOT_PRINT"},
 		{"trace", "orders"}, {"trace", "-g", "sandbox", "orders"}, {"trace", "-t", "lab-east", "orders", "--depth", "7"},
 		{"doctor", "--live"}, {"doctor", "-t", "lab-east"}, {"policy", "--operation", "DO_NOT_PRINT"}, {"ops", "DO_NOT_PRINT"}, {"ops", "ec2", "describe-vpcs", "x"}, {"mcp"},
+		{"kube", "pods"}, {"kube", "-c", "platform"}, {"kube", "-c", "platform", "secrets"}, {"kube", "-c", "DO_NOT_PRINT", "pods"}, {"kube", "-c", "platform", "-c", "platform", "pods"},
+		{"kube", "-t", "lab-east", "pods"}, {"kube", "-c", "platform", "pods", "--fields", "DO_NOT_PRINT"}, {"kube", "-c", "platform", "pods", "--context", "x"}, {"kube", "-c", "platform", "pods", "--limit", "0"},
+		{"trace", "-c", "platform", "-t", "lab-east", "orders"}, {"trace", "-c", "platform", "-c", "plain", "pod/a/b"}, {"exposed", "-c", "platform", "-g", "sandbox"}, {"exposed", "-c", "platform", "bucket"},
+		{"exposed", "-t", "lab-east", "kube_admin"}, {"exposed", "-c", "platform", "--save", "x.json"}, {"exposed", "-c", "platform", "--since", "x.json"}, {"exposed", "-c", "DO_NOT_PRINT"},
+		{"doctor", "-c", "platform"}, {"doctor", "--live", "-c", "DO_NOT_PRINT"}, {"mcp", "-c", "DO_NOT_PRINT"}, {"policy", "--kubernetes", "--trace"}, {"policy", "--kubernetes", "-t", "lab-east"},
+		{"unused", "-c", "platform"}, {"expiring", "-c", "platform"}, {"snapshot", "-c", "platform", "x.json"},
 		{"DO_NOT_PRINT"}, {"--DO_NOT_PRINT"}, {"config", "init"},
 	} {
 		invoke(t, deny, 2, args...)
@@ -80,6 +86,8 @@ func TestScopeAndTypeErrorsNameWhatExists(t *testing.T) {
 		{"Targets: lab-east, ", []string{"aws", "ec2", "describe-vpcs"}}, {"Groups: sandbox", []string{"aws", "-t", "DO_NOT_PRINT", "ec2", "describe-vpcs"}},
 		{"Targets: lab-east, ", []string{"unused", "-g", "DO_NOT_PRINT"}}, {"Types: volume, elastic_ip", []string{"unused", "-t", "lab-east", "DO_NOT_PRINT"}},
 		{"db_instance, ", []string{"trace", "-t", "lab-east", "orders", "--type", "DO_NOT_PRINT"}},
+		{"Clusters: platform, ", []string{"kube", "-c", "DO_NOT_PRINT", "pods"}}, {"Types: kube_service, ", []string{"exposed", "-c", "platform", "DO_NOT_PRINT"}},
+		{"kube_pod, ", []string{"trace", "-c", "platform", "pod/a/b", "--type", "DO_NOT_PRINT"}}, {"beyond_baseline, ", []string{"kube", "-c", "platform", "pods", "--fields", "DO_NOT_PRINT"}},
 		{"in quotes", []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after"}}, // what is left of not_after>2027 without quotes
 		{"Fields: size, create_time", []string{"aws", "-t", "lab-east", "ec2", "describe-volumes", "-w", "state<DO_NOT_PRINT"}},
 	} {
@@ -116,6 +124,10 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		{0, []string{"trace", "-t", "lab-east", "vpc-2eaab44b18419b310", "--depth", "2"}}, {0, []string{"trace", "-t", "lab-east", "orders", "--type", "subnet"}},
 		{0, []string{"unused", "-g", "sandbox"}}, {1, []string{"unused", "-t", "denied"}}, {1, []string{"unused", "-t", "expired", "-t", "lab-east", "volume"}},
 		{0, []string{"exposed", "-g", "sandbox"}}, {1, []string{"exposed", "-t", "denied"}}, {0, []string{"exposed", "-t", "lab-east", "bucket", "security_group"}},
+		{0, []string{"ops", "kube"}}, {0, []string{"ops", "kube", "pods"}}, {0, []string{"doctor", "--live", "-c", "platform", "-t", "lab-east"}}, {1, []string{"doctor", "--live", "-c", "wrong-uid"}},
+		{0, []string{"kube", "-c", "platform", "-c", "plain", "pods", "--fields", "*"}}, {0, []string{"kube", "-c", "platform", "pods", "--count-by", "images"}}, {1, []string{"kube", "-c", "forbidden", "pods"}},
+		{0, []string{"trace", "-c", "platform", "deployment/shop/web"}}, {1, []string{"trace", "-c", "no-aws", "pod/shop/debug"}}, {1, []string{"trace", "-c", "wrong-uid", "pod/shop/debug"}},
+		{0, []string{"exposed", "-c", "platform"}}, {0, []string{"exposed", "-c", "plain"}}, {1, []string{"exposed", "-c", "no-aws"}},
 		{0, []string{"expiring", "-g", "sandbox"}}, {1, []string{"expiring", "-t", "denied", "--within", "3650"}},
 		{0, []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after<2026-04-30", "-w", "type!=PRIVATE"}},
 	} {
@@ -211,6 +223,10 @@ func TestLocalCommands(t *testing.T) {
 		"compute-optimizer:GetIdleRecommendations":   {"policy", "--trace", "--optional"},
 		`"compute-optimizer:GetIdleRecommendations"`: {"policy", "--optional", "-t", "lab-east"},
 		`"BornageReadGlobal"`:                        {"policy", "--operation", "iam get-account-authorization-details"},
+		`"serviceaccounts"`:                          {"policy", "--kubernetes"},
+		"platform":                                   {"__complete", "kube", "--cluster", ""},
+		"networkpolicies":                            {"__complete", "kube", ""},
+		"wrong-uid":                                  {"target", "list"},
 		"bash completion":                            {"completion", "bash"},
 		"lab-east":                                   {"__complete", "aws", "--target", ""},
 	} {

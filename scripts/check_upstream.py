@@ -24,9 +24,9 @@ ALL = {"Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}  # the 
 WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "CidrIpv6": "::/0", "DestinationCidrBlock": "0.0.0.0/0", "Description": "ELB net/x/1",
          "ImageOwnerAlias": "amazon", "AttributeName": "restore", "currency": "USD", "Document": ALL, "PolicyDocument": ALL}
 # Members that hold more than one kind of value. The fields only need to match one.
-VARIANTS = [{"GatewayId": "igw-x", "URI": "http://acs.amazonaws.com/groups/global/AllUsers", "Id": "i-x", "LifecycleSupportName": "x-standard-support"},
+VARIANTS = [{"Key": "Name", "GatewayId": "igw-x", "URI": "http://acs.amazonaws.com/groups/global/AllUsers", "Id": "i-x", "LifecycleSupportName": "x-standard-support"},
             {"GatewayId": "vpce-x", "URI": "http://acs.amazonaws.com/groups/global/AuthenticatedUsers", "Id": "10.0.0.1", "LifecycleSupportName": "x-extended-support"},
-            {"Id": "arn:aws:lambda:x:x:function:x"}, {"Id": "arn:aws:elasticloadbalancing:x:x:loadbalancer/x/x/x"}]
+            {"Id": "arn:aws:lambda:x:x:function:x"}, {"Id": "arn:aws:elasticloadbalancing:x:x:loadbalancer/x/x/x"}, {"Key": "aws:eks:cluster-name"}]
 
 
 def sample(shape, name="", depth=0):

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 2026-12-23
+
+- bornage reads [Kubernetes clusters](docs/adr/0010-kubernetes.md) through `kubectl`, on EKS or not. Add them under `clusters` in the config. It confirms the cluster by the `uid` of its `kube-system` namespace, and never uses the current context
+- `bornage kube KIND` lists workloads, pods with their images, nodes, services, ingresses, gateways, network policies, service accounts, roles and bindings. Environment variables, arguments and commands are dropped. Secrets and ConfigMaps cannot be read
+- `trace --cluster` follows a workload to its service, load balancer, node, service account and IAM role, and back
+- `exposed --cluster` lists what the internet reaches and what someone gets who takes it over, who may do everything, privileged workloads, images without a fixed tag and namespaces without network policies
+- `bornage policy --kubernetes` prints a ClusterRole that may only list those kinds
+- Classic load balancers are part of `trace`, `unused` and `exposed`. Before, `exposed` listed them as a network interface
+- Two more operations: classic load balancers, and EKS Pod Identity associations, which are optional. You do not need to apply `bornage policy` again
+- Instances report `eks_cluster_name`, load balancers report `dns_name`
+- The MCP server serves clusters with `--cluster` and then has a `bornage_kube` tool. Without clusters nothing changes for a client
+
 ## 0.7.0 2026-12-23
 
 - `exposed` shows the IAM role of open instances, functions and load balancer targets, and in `role_access` whether it allows everything. `--since` lists a role that gained or lost that

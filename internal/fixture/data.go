@@ -93,7 +93,10 @@ func Response(a Account, operation string) any {
 	case "ec2 describe-instances":
 		reservations := list{}
 		for i, h := range hosts {
-			n, reason := fmt.Sprint(i), ""
+			n, reason, labels := fmt.Sprint(i), "", tags(h.name)
+			if strings.HasPrefix(h.name, "worker-") {
+				labels = append(labels, obj{"Key": "aws:eks:cluster-name", "Value": "platform"})
+			}
 			if h.state == "stopped" {
 				reason = "User initiated (2026-10-05 18:30:00 GMT)"
 			}
@@ -104,7 +107,7 @@ func Response(a Account, operation string) any {
 					"State": obj{"Code": 16, "Name": h.state}, "StateTransitionReason": reason, "LaunchTime": stamp(i), "Architecture": "arm64",
 					"Placement":        obj{"AvailabilityZone": a.Region + h.subnet[len(h.subnet)-1:], "Tenancy": "default", "GroupName": ""},
 					"PrivateIpAddress": fmt.Sprintf("10.20.%d.%d", i/50, 10+i), "PrivateDnsName": "ip-10-20-0-10.ec2.internal", "PublicDnsName": "",
-					"SubnetId": id("subnet-", h.subnet), "VpcId": vpc, "SecurityGroups": sg(h.group), "Tags": tags(h.name),
+					"SubnetId": id("subnet-", h.subnet), "VpcId": vpc, "SecurityGroups": sg(h.group), "Tags": labels,
 					"IamInstanceProfile":  obj{"Arn": fmt.Sprintf("arn:aws:iam::%s:instance-profile/%s", a.ID, h.group), "Id": "AIPAEXAMPLEEXAMPLE000"},
 					"BlockDeviceMappings": list{obj{"DeviceName": "/dev/xvda", "Ebs": obj{"VolumeId": id("vol-", h.name), "Status": "attached", "AttachTime": stamp(i), "DeleteOnTermination": true}}},
 					"NetworkInterfaces":   list{obj{"NetworkInterfaceId": id("eni-", h.name), "OwnerId": a.ID, "Status": "in-use", "SubnetId": id("subnet-", h.subnet), "VpcId": vpc, "Groups": sg(h.group)}},
@@ -264,6 +267,11 @@ func Response(a Account, operation string) any {
 			obj{"LoadBalancerArn": arn("elasticloadbalancing", "loadbalancer/net/ingest/60dc6c495c0c9188"), "LoadBalancerName": "ingest",
 				"Type": "network", "Scheme": "internal", "State": obj{"Code": "active"}, "CreatedTime": stamp(9), "VpcId": vpc, "AvailabilityZones": zones},
 		}}
+	case "elb describe-load-balancers":
+		return obj{"LoadBalancerDescriptions": list{obj{"LoadBalancerName": "cart-classic", "DNSName": "cart-classic.example.invalid", "Scheme": "internet-facing", "VPCId": vpc, "CreatedTime": stamp(4),
+			"Subnets": ids("subnet-", "public-a"), "SecurityGroups": ids("sg-", "edge"), "Instances": list{obj{"InstanceId": id("i-", "worker-01")}, obj{"InstanceId": id("i-", "worker-02")}},
+			"ListenerDescriptions": list{obj{"Listener": obj{"Protocol": "TCP", "LoadBalancerPort": 8443, "InstanceProtocol": "TCP", "InstancePort": 30443}, "PolicyNames": list{Secret}}},
+			"SourceSecurityGroup":  obj{"OwnerAlias": a.ID, "GroupName": Secret}, "HealthCheck": obj{"Target": "HTTP:30443/" + Secret}}}}
 	case "elbv2 describe-listeners":
 		balancer := arn("elasticloadbalancing", "loadbalancer/app/storefront/50dc6c495c0c9188")
 		group := arn("elasticloadbalancing", "targetgroup/checkout-web/73e2d6bc24d8a067")
@@ -307,6 +315,11 @@ func Response(a Account, operation string) any {
 		return obj{"nodegroup": obj{"nodegroupName": "general", "nodeRole": role("platform-nodes"), "nodegroupArn": arn("eks", "nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"), "clusterName": "platform", "status": "ACTIVE", "version": "1.34",
 			"capacityType": "ON_DEMAND", "createdAt": "2026-03-06T09:20:00.123000-03:00", "scalingConfig": obj{"minSize": 2, "maxSize": 10, "desiredSize": 3}, "instanceTypes": list{"m7g.large"}, "subnets": ids("subnet-", "app-a", "app-b"),
 			"labels": obj{"note": Secret}, "resources": obj{"autoScalingGroups": list{obj{"name": "worker"}}}}}
+	case "eks list-pod-identity-associations":
+		return obj{"associations": list{obj{"clusterName": "platform", "namespace": "data", "serviceAccount": "queue", "associationId": "a-0123456789abcdef0", "associationArn": Secret}}}
+	case "eks describe-pod-identity-association":
+		return obj{"association": obj{"clusterName": "platform", "namespace": "data", "serviceAccount": "queue", "associationId": "a-0123456789abcdef0", "roleArn": role("receipts"),
+			"associationArn": arn("eks", "podidentityassociation/platform/a-0123456789abcdef0"), "externalId": Secret, "tags": obj{"note": Secret}}}
 	case "eks describe-cluster-versions":
 		version := func(name, status, standard, extended string) obj {
 			return obj{"clusterVersion": name, "clusterType": "eks", "versionStatus": status, "endOfStandardSupportDate": standard + "T21:00:00-03:00", "endOfExtendedSupportDate": extended + "T21:00:00-03:00"}
@@ -519,6 +532,7 @@ func authorization(a Account, role func(string) string) obj {
 			member("checkout", "app", true, nil, local("everything"), local("queues")),
 			member("thumbnails", "", false, list{some, all}),
 			member("receipts", "", false, list{some, guarded}, local("was-everything")),
+			member("storefront-web", "", false, all),
 			member("platform", "", false, nil, "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"),
 		},
 		"Policies": list{policy("everything", all), policy("queues", list{some}), policy("was-everything", list{some}, all), policy("limit", some)}}

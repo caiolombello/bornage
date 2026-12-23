@@ -1,4 +1,4 @@
-// Command adapter impersonates the AWS CLI or Steampipe, depending on the
+// Command adapter impersonates the AWS CLI, Steampipe or kubectl, depending on the
 // name it is started with. It serves internal/fixture data, opens no socket
 // and reads no credential or profile file.
 package main
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,7 +25,7 @@ func main() {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch name {
-		case "AWS_PROFILE", "AWS_REGION", "AWS_CONFIG_FILE", "AWS_ENDPOINT_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN":
+		case "AWS_PROFILE", "AWS_REGION", "AWS_CONFIG_FILE", "AWS_ENDPOINT_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "KUBECONFIG":
 			fail(3, "unexpected environment variable "+name)
 		}
 	}
@@ -33,8 +34,10 @@ func main() {
 		aws(os.Args[1:])
 	case "steampipe":
 		steampipe(os.Args[1:])
+	case "kubectl":
+		kubectl(os.Args[1:])
 	default:
-		fail(3, "start this fixture as aws or steampipe")
+		fail(3, "start this fixture as aws, steampipe or kubectl")
 	}
 }
 
@@ -177,10 +180,54 @@ func parents(flags []string, operation string, out map[string][]string) bool {
 		if len(op.Public) > 0 && slices.Equal(out[op.Public[0]], op.Public[1:]) {
 			want++
 		}
-	} else if operation == "ecs list-services" || operation == "eks list-nodegroups" {
+	} else if operation == "ecs list-services" || operation == "eks list-nodegroups" || operation == "eks list-pod-identity-associations" {
 		want = 1
 	}
 	return len(out) == want && !slices.ContainsFunc(slices.Collect(maps.Values(out)), func(v []string) bool { return len(v) == 0 })
+}
+
+// kubectl answers for the synthetic cluster. It only knows the one form that
+// bornage uses, and refuses a path that is not a plain list.
+func kubectl(args []string) {
+	if len(args) != 7 || args[0] != "--kubeconfig" || !filepath.IsAbs(args[1]) || args[2] != "--context" || args[4] != "get" || args[5] != "--raw" {
+		fail(1, "unexpected arguments")
+	}
+	if os.Getenv("KUBERC") != "off" {
+		fail(1, "the preferences of the user would apply")
+	}
+	if !fixture.Contexts[args[3]] {
+		fail(1, `error: context "`+args[3]+`" does not exist `+fixture.Secret)
+	}
+	request, err := url.Parse(args[6])
+	if err != nil {
+		fail(1, "bad path")
+	}
+	resource, query := request.Path[strings.LastIndex(request.Path, "/")+1:], request.Query()
+	switch {
+	case args[3] == "signed-out":
+		fail(1, "error: You must be logged in to the server (Unauthorized) "+fixture.Secret)
+	case args[3] == "forbidden" && resource != "namespaces":
+		fail(1, `Error from server (Forbidden): `+resource+` is forbidden: User "`+fixture.Secret+`" cannot list resource`)
+	}
+	objects := fixture.Cluster(resource)
+	if _, missing := objects.(fixture.KubeUnknown); missing {
+		fail(1, "Error from server (NotFound): the server could not find the requested resource")
+	}
+	if selector := query.Get("fieldSelector"); selector != "" {
+		_, name, _ := strings.Cut(selector, "metadata.name=")
+		objects = fixture.Named(objects, name)
+	}
+	size, err := strconv.Atoi(query.Get("limit"))
+	if err != nil || size < 1 {
+		fail(1, "a list without a limit")
+	}
+	from, _ := strconv.Atoi(query.Get("continue"))
+	page, next := fixture.ClusterPage(objects, from, size)
+	token := ""
+	if next > 0 {
+		token = strconv.Itoa(next)
+	}
+	os.Stdout.Write(fixture.Encode(resource, page, token))
 }
 
 var statement = regexp.MustCompile(`^SELECT (.+) FROM "([a-z0-9_]+)"\.([a-z0-9_]+) WHERE (.+) ORDER BY ([a-z_]+) LIMIT ([0-9]+)$`)
