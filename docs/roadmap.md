@@ -18,7 +18,7 @@ On 2026-12-23 thirty-eight operations, all there were in 0.5.0, returned what th
 
 In the same account `exposed` listed the one instance that was open over IPv4 and IPv6 and the one open security group without an address behind it. It listed neither the guarded instances nor the private buckets, snapshots, image, database and function. The account blocks public buckets and public snapshots, so those findings, and the ones for load balancers, databases, function URLs, EKS and Access Analyzer, have only been tested with synthetic data.
 
-Version 0.6.0 added three. The support dates of 61 database engine versions and 15 Kubernetes versions matched the raw answers. The account had no target groups, databases or clusters left, so load balancer targets, the dates next to a running database or cluster, and the price of an unused resource have only been tested with synthetic data.
+Version 0.6.0 added three. The support dates of 61 database engine versions and 15 Kubernetes versions matched the raw answers. Those reads used an administrator role: the three new names in the policy were checked against the AWS service reference, not by running with that policy alone. The account had no target groups, databases or clusters left, so load balancer targets, the dates next to a running database or cluster, and the price of an unused resource have only been tested with synthetic data.
 
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
