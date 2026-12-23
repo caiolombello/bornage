@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 2026-12-23
 
 - Six more operations: load balancer listeners, ECS clusters and services, EKS clusters and node groups, and S3 buckets of the target's Region. [Some read in steps](docs/adr/0004-read-in-steps.md)
 - `trace` follows a certificate to its listener and load balancer, and an ECS service or EKS cluster to its network and target groups. It makes more calls for that: 7.3 seconds instead of 5.0 in a small live account
