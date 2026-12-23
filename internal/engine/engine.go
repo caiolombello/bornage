@@ -61,7 +61,7 @@ type Engine struct {
 }
 
 func New(cfg *config.Config, run Runner, caller string) *Engine {
-	return &Engine{cfg: cfg, run: run, caller: caller, Workers: 4, Timeout: 30 * time.Second}
+	return &Engine{cfg: cfg, run: run, caller: caller, Workers: 8, Timeout: 30 * time.Second}
 }
 
 func (e *Engine) limits() error {

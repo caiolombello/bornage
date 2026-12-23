@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `bornage unused` lists volumes, Elastic IPs, gateways, load balancers, target groups, network interfaces and security groups that nothing uses. It says what it cannot see, and names the types it could not judge
+- `trace` starts with the route to the internet: subnet, route table, gateway and public address
+- `trace` knows which subnets use the main route table of their VPC
+- `trace` and `unused` list up to 20 records per type and count the rest in `by_type`. `trace --type` and `unused TYPE` list all of one type
+- Filters take `!=`, `<`, `>`, `<=` and `>=`, with dates such as `not_after<2027-01-31`. An empty value finds what is not set
+- Security groups report `egress_group_ids`, the groups named in outbound rules
+- A missing or unknown target returns the configured ones
+- The MCP server names the Region of each target when a client connects, and has a `bornage_unused` tool
+- Eight AWS CLI processes at a time instead of four, which makes a live `trace` about 30% faster
+- Downloads are now reproducible down to the archive
+
 ## 0.2.0 2026-12-22
 
 - Eight more operations: route tables, internet gateways, NAT gateways, Elastic IPs, VPC endpoints, target groups, RDS clusters and ACM certificates with their expiry date

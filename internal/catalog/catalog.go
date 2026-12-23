@@ -216,7 +216,7 @@ var Ops = []Op{
 	},
 	{
 		// A subnet without an explicit association uses the main route table of
-		// its VPC. The API does not list that link, so neither does this entry.
+		// its VPC. The API does not list that link. trace adds it.
 		Service: "ec2", Command: "describe-route-tables", Node: "route_table", Items: "RouteTables",
 		Table: "aws_vpc_route_table", Action: "ec2:DescribeRouteTables",
 		Fields: []Field{

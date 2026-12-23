@@ -22,8 +22,20 @@ Run the installed CLIs with fixed argument lists and a minimal environment. The 
 ## Consequences
 
 - Output formats are an external contract. The first version accepted only the bare JSON array shown in the Steampipe documentation, while release 2.6 wraps rows in an object. Both are accepted now, and `scripts/check_upstream.py` checks AWS shapes and Steampipe columns in CI.
-- Identity checks and reads are separate processes. Moving to the SDK would close that gap. Revisit this if it matters more than reusing the CLI.
+- Identity checks and reads are separate processes. Moving to the SDK would close that gap.
 - Persistent snapshots stay out until repeated offline joins justify keeping sensitive files.
+
+## Measured again on 2026-12-23
+
+A throwaway Go program confirmed the identity and made the 17 reads of `trace` in one SDK session, against the same small live account. Average of two or three runs:
+
+| Adapter | Time |
+| --- | ---: |
+| AWS CLI, four processes | 7.0 s |
+| AWS CLI, eight processes | 4.9 s |
+| AWS SDK for Go, one session, four calls at a time | 3.5 s |
+
+The decision stands, with eight processes as the new default. The SDK would save about a second and a half. In exchange, temporary credentials and unfiltered responses, including Lambda environment variables, would enter the bornage process. Today they never do. Revisit this if an account needs hundreds of calls per run.
 
 ## Provenance
 

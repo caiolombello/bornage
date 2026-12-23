@@ -168,7 +168,7 @@ func (a *app) scopeFlags(cmd *cobra.Command) *cobra.Command {
 	f := cmd.Flags()
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "configured target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "configured group of targets, repeatable")
-	f.IntVar(&a.workers, "concurrency", 4, "simultaneous adapter processes, 1-8")
+	f.IntVar(&a.workers, "concurrency", 8, "simultaneous adapter processes, 1-8")
 	f.DurationVar(&a.timeout, "timeout", 30*time.Second, "deadline for the whole command, up to 5m")
 	names := func(pick func(*config.Config) []string) cobra.CompletionFunc {
 		return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {

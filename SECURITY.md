@@ -32,7 +32,8 @@ The MCP server applies the same rules. It serves only the targets chosen at laun
 - **Labels can still persuade.** A plain sentence in a `Name` tag passes validation. Clients must treat names as data.
 - **Time of check.** The profile could change between the identity check and the read. Do not edit profiles during a run.
 - **The audit log is a local file.** The user who runs bornage can alter it. Forward it if you need evidence.
-- **`trace` shows references, not every dependency.** It follows only the catalog's fields. Do not treat an empty result as permission to delete.
+- **`trace` and `unused` see references, not every dependency.** They follow only the catalog's fields, inside one account and Region. Launch templates are not read, for example. Do not treat an empty `trace` or an entry in `unused` as permission to delete.
+- **A route is not reachability.** `to_internet` shows where the IPv4 default route leads. Security groups, network ACLs and firewalls are not evaluated.
 - **Shared resources.** Subnets, VPCs, security groups and interfaces may belong to another account through resource sharing. Their `owner_id` is available but not enforced.
 - **Reports and snapshots are sensitive.** bornage does not encrypt or expire a snapshot. Account IDs, resource IDs and names appear by design. Decide where they may go.
 

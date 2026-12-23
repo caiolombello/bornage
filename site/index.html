@@ -97,6 +97,7 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
     <li><strong>Nineteen operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and target groups, scaling groups, databases, certificates, functions and metric alarms. Nothing else runs.</li>
     <li><strong>Declared fields only.</strong> Lambda environment variables, free-text descriptions and every tag except Name are dropped before bornage sees them.</li>
     <li><strong>No passthrough.</strong> Profiles, endpoints and AWS flags cannot be set from the command line. SQL is parsed and written again.</li>
+    <li><strong>Doubt stays visible.</strong> The unused command lists what nothing uses, and names the types it could not judge because a read failed.</li>
     <li><strong>No default account.</strong> There is no wildcard and no “all”. A target you did not name is not read.</li>
     <li><strong>Optional audit log.</strong> One local line per run, with scope and outcome. If it cannot be written, nothing runs.</li>
   </ul>

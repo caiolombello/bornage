@@ -8,7 +8,6 @@
 ## Next
 
 - S3, ECS and EKS. They need a second call per item or are not regional, which the catalog cannot express yet. Load balancer listeners have the same problem, so certificates are not part of `trace`.
-- One credential session per run through the AWS SDK, to make `trace` faster. See [ADR 0001](adr/0001-use-cli-adapters.md).
 - Evaluate Powerpipe controls as an input, and the AWS Agent Toolkit as a neighbour.
 
 Not planned: commands that change AWS, a way to read every account at once, and compliance rules.
@@ -19,6 +18,8 @@ Not planned: commands that change AWS, a way to read every account at once, and 
 - Filters on the AWS CLI path run after the read. They reduce output, not API calls.
 - An early target can use the whole record budget. Later targets still show their counts.
 - CloudWatch covers metric alarms only, not composite or log alarms.
-- `trace` works inside one account and Region. A subnet that uses the main route table of its VPC has no edge to it, because AWS does not report one.
+- `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
+- `unused` does not see launch templates, and a load balancer without a target group may still redirect.
+- SQL filters take `=` only.
 - `diff` cannot match rows whose name was withheld.
 - Windows is not supported. Cancellation relies on Unix process groups.
