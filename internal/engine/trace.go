@@ -51,7 +51,9 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (
 			res.Error = problem(code)
 			return nil
 		}
-		return e.graph(ctx, t, graphOps())
+		g := e.graph(ctx, t, graphOps())
+		g.block = func() *blockade { return e.blockade(ctx, t) }
+		return g
 	}, func(n node) bool { return n.id == m[2] && (m[1] == "" || m[1] == n.kind) },
 		// An ID of EC2 or a type that is named cannot be a role that was not read.
 		m[1] == "role" || (m[1] == "" && !catalog.IsID(m[2])))
@@ -101,6 +103,9 @@ func (e *Engine) traced(ctx context.Context, in Trace, res report.Result, load f
 		return finish()
 	}
 	records := g.toInternet(starts[0])
+	if g.block != nil && len(records) > 0 {
+		res.Note = strings.TrimSpace(res.Note + " " + g.blocked(starts[0], g.block()))
+	}
 	records = append(records, walk(starts[0], g.out, "references", in.Depth)...)
 	records = append(records, walk(starts[0], g.in, "referenced_by", in.Depth)...)
 	digest(&res, records, in.Types, "direction", "type")
@@ -142,11 +147,17 @@ var optionalNotes = map[string]string{
 // read. The path is known to leave through them and nothing more.
 var outside = map[string]string{"tgw-": "transit_gateway", "pcx-": "vpc_peering", "vgw-": "vpn_gateway"}
 
-// toInternet follows the IPv4 default route of each subnet the resource sits
-// in: subnet, route table, gateway, public address. It returns nothing for a
-// subnet without a usable default route. A route is not reachability, since
-// security groups, network ACLs and firewalls are not evaluated.
-func (g *graph) toInternet(start node) []report.Record {
+// way is one way out: a subnet, its route table and the target of the default
+// route there.
+type wayOut struct {
+	subnet, exit node
+	via          string // how the start refers to the subnet
+	table        edge
+	addresses    []string
+}
+
+// ways lists the usable IPv4 default routes of the subnets a resource sits in.
+func (g *graph) ways(start node) []wayOut {
 	type entry struct {
 		subnet node
 		via    string
@@ -162,36 +173,46 @@ func (g *graph) toInternet(start node) []report.Record {
 		}
 	}
 	slices.SortFunc(subnets, func(a, b entry) int { return strings.Compare(a.subnet.id, b.subnet.id) })
-	var records []report.Record
-	seen := map[[2]node]bool{}
+	var out []wayOut
 	for _, s := range subnets {
 		for _, ed := range g.in[s.subnet] {
 			if ed.from.kind != "route_table" {
 				continue
 			}
 			target, _ := g.row(ed.from).Get("default_route_target").(string)
-			exit, addresses := g.exit(target)
-			if exit.id == "" {
-				continue
+			if exit, addresses := g.exit(target); exit.id != "" {
+				out = append(out, wayOut{s.subnet, exit, s.via, ed, addresses})
 			}
-			depth := 1
-			add := func(to, from node, via string) {
-				if !seen[[2]node{from, to}] {
-					seen[[2]node{from, to}] = true
-					records = append(records, step("to_internet", depth, to, via, from))
-				}
+		}
+	}
+	return out
+}
+
+// toInternet follows the IPv4 default route of each subnet the resource sits
+// in: subnet, route table, gateway, public address. It returns nothing for a
+// subnet without a usable default route. A route is not reachability, since
+// security groups, network ACLs and firewalls are not evaluated.
+func (g *graph) toInternet(start node) []report.Record {
+	var records []report.Record
+	seen := map[[2]node]bool{}
+	for _, w := range g.ways(start) {
+		depth := 1
+		add := func(to, from node, via string) {
+			if !seen[[2]node{from, to}] {
+				seen[[2]node{from, to}] = true
+				records = append(records, step("to_internet", depth, to, via, from))
 			}
-			if s.subnet != start {
-				add(s.subnet, start, s.via)
-				depth++
-			}
-			add(ed.from, s.subnet, ed.via)
+		}
+		if w.subnet != start {
+			add(w.subnet, start, w.via)
 			depth++
-			add(exit, ed.from, "default_route_target")
-			depth++
-			for _, ip := range addresses {
-				add(node{"public_ip", ip}, exit, "public_ips")
-			}
+		}
+		add(w.table.from, w.subnet, w.table.via)
+		depth++
+		add(w.exit, w.table.from, "default_route_target")
+		depth++
+		for _, ip := range w.addresses {
+			add(node{"public_ip", ip}, w.exit, "public_ips")
 		}
 	}
 	return records

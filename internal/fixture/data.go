@@ -364,6 +364,10 @@ func Response(a Account, operation string) any {
 		return obj{"Snapshots": list{disk("nightly", true), disk("workshop", false)}}
 	case "ec2 get-snapshot-block-public-access-state":
 		return obj{"State": "unblocked", "ManagedBy": "account"}
+	case "ec2 describe-vpc-block-public-access-options":
+		return obj{"VpcBlockPublicAccessOptions": obj{"AwsAccountId": a.ID, "AwsRegion": a.Region, "State": "default-state", "InternetGatewayBlockMode": "off", "ManagedBy": "account", "ExclusionsAllowed": "allowed", "Reason": Secret, "LastUpdateTimestamp": stamp(0)}}
+	case "ec2 describe-vpc-block-public-access-exclusions":
+		return obj{"VpcBlockPublicAccessExclusions": list{obj{"ExclusionId": "vpcbpa-exclude-0123456789abcdef0", "InternetGatewayExclusionMode": "allow-bidirectional", "ResourceArn": arn("ec2", "vpc/"+vpc), "State": "create-complete", "Reason": Secret, "CreationTimestamp": stamp(0)}}}
 	case "lambda list-function-url-configs":
 		url := func(name, auth string) obj {
 			return obj{"FunctionUrl": Secret, "FunctionArn": arn("lambda", "function:"+name), "AuthType": auth, "CreationTime": "2026-02-11T12:00:00.000Z", "InvokeMode": "BUFFERED"}

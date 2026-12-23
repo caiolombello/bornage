@@ -299,6 +299,32 @@ var Ops = []Op{
 		Fields: []Field{{Name: "state", Path: "State", Kind: Slug, Default: true}},
 	},
 	{
+		// Whether the account stops the internet gateways of its VPCs.
+		Service: "ec2", Command: "describe-vpc-block-public-access-options", Node: "vpc_access_block", Items: "[VpcBlockPublicAccessOptions]",
+		Owner: "AwsAccountId", Action: "ec2:DescribeVpcBlockPublicAccessOptions", Unpaged: true,
+		Fields: []Field{
+			{Name: "region", Path: "AwsRegion", Kind: Slug, Default: true},
+			{Name: "internet_gateway_block_mode", Path: "InternetGatewayBlockMode", Kind: Slug, Default: true},
+			{Name: "state", Path: "State", Kind: Slug, Default: true},
+			{Name: "managed_by", Path: "ManagedBy", Kind: Slug, Default: true},
+			{Name: "exclusions_allowed", Path: "ExclusionsAllowed", Kind: Slug},
+			{Name: "last_update_time", Path: "LastUpdateTimestamp", Kind: Time},
+		},
+	},
+	{
+		// The AWS CLI does not page this call, and the API refuses it without a
+		// size. An account can have 50 unless AWS raised the limit.
+		Service: "ec2", Command: "describe-vpc-block-public-access-exclusions", Node: "vpc_access_exclusion", Items: "VpcBlockPublicAccessExclusions",
+		Extra: []string{"--max-results", "1000"}, Owner: "ResourceArn", Action: "ec2:DescribeVpcBlockPublicAccessExclusions", Unpaged: true,
+		Fields: []Field{
+			{Name: "exclusion_id", Path: "ExclusionId", Kind: Slug, Default: true},
+			{Name: "resource_arn", Path: "ResourceArn", Kind: ARN, Default: true},
+			{Name: "internet_gateway_exclusion_mode", Path: "InternetGatewayExclusionMode", Kind: Slug, Default: true},
+			{Name: "state", Path: "State", Kind: Slug, Default: true},
+			{Name: "creation_time", Path: "CreationTimestamp", Kind: Time},
+		},
+	},
+	{
 		Service: "ec2", Command: "describe-volumes", Node: "volume", PageSize: 1000, Items: "Volumes",
 		Table: "aws_ebs_volume", Action: "ec2:DescribeVolumes",
 		Fields: []Field{

@@ -29,6 +29,7 @@ No code was copied.
 - **S3 decides like S3.** The stricter of the account and bucket settings wins. If the account blocks everything, no bucket is read, which saves up to three calls for each.
 - **Policies are left to AWS.** bornage does not parse resource policies. Access Analyzer covers queues, topics, keys, secrets, repositories and file systems. Without an analyzer that type is not checked, and the note says how to get one.
 - **Silence is the dangerous mistake.** A type without records reads as safe. When a read fails, stops early, or misses a security group or route table, the type goes to `not_checked`. What was found is still listed. One bucket that denies a call does not hide the others.
+- **An account setting can close what a route opens.** Since 0.10.0 `exposed` leaves out what [VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html) keeps closed, and the note counts it, because one change of that setting opens it again. Exclusions of a VPC or subnet count, but not the ones for outgoing traffic only. When the setting cannot be read, is still changing, or belongs to the account that shares the subnet, everything stays listed. `trace` keeps the route in `to_internet` and says that it is stopped.
 - **Not configured is an answer.** S3 reports a missing bucket policy or block as an error. bornage turns exactly those two errors into a row without values.
 
 ## Consequences
@@ -36,5 +37,5 @@ No code was copied.
 - Thirteen more operations and fifteen more actions in `bornage policy`. `bornage policy --exposed` prints only what the command needs. Five operations start with `get`. A test names each one, so that a future `get-secret-value` cannot slip in.
 - In a small account the command took 7 to 9 seconds for 19 reads.
 - What needs a call for each bucket, function or database snapshot stops after 100 of them, as in [ADR 0004](0004-read-in-steps.md), and is left out of `bornage snapshot` unless named.
-- Not seen: network ACLs, firewalls, VPC Block Public Access, object permissions, CloudFront, API Gateway, managed prefix lists, and ranges a little smaller than the whole internet. Targets behind a load balancer [came in 0.6.0](0008-what-changes-ends-and-costs.md).
+- Not seen: network ACLs, firewalls, object permissions, CloudFront, API Gateway, managed prefix lists, and ranges a little smaller than the whole internet. Targets behind a load balancer [came in 0.6.0](0008-what-changes-ends-and-costs.md).
 - IAM is left out for now. The age of access keys may [come next](../roadmap.md). Permissions and escalation paths will not, because [Prowler](https://github.com/prowler-cloud/prowler), [Cloudsplaining](https://github.com/salesforce/cloudsplaining) and [pathfinding.cloud](https://pathfinding.cloud) go deep there.

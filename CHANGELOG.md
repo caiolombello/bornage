@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0 2026-12-23
+
+- `exposed` leaves out what [VPC Block Public Access](docs/adr/0007-exposed.md) keeps closed, for targets and for clusters, and says how much that is. `trace` says when that setting stops the route to the internet
+
 ## 0.9.0 2026-12-23
 
 - `bornage vulnerable` lists the images that run in a cluster with their [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md) and the version that has the fix. It asks the Trivy Operator, then Amazon Inspector or ECR. Name an image for its packages, or a CVE for the images that have it
