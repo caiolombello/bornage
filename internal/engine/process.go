@@ -69,10 +69,18 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 		"AWS_RETRY_MODE=standard", "AWS_MAX_ATTEMPTS=3", "STEAMPIPE_UPDATE_CHECK=false",
 		// The first is for kubectl 1.34 and later, the second for those before.
 		"KUBERC=off", "KUBECTL_KUBERC=false"}
+	if tool == "trivy" {
+		// It reads trivy.yaml and .trivyignore from the folder it starts in, and
+		// one left in the home would hide findings.
+		cmd.Dir = "/"
+		cmd.Env = append(cmd.Env, scannerEnv(ctx)...)
+	}
 	// Own process group, so cancellation also reaches credential helpers.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 250 * time.Millisecond
+	// How long the rest of the output may take after the process has ended. Too
+	// short, and a good answer counts as failed on a busy machine.
+	cmd.WaitDelay = 5 * time.Second
 	out, diag := &capped{}, &tail{}
 	cmd.Stdout, cmd.Stderr = out, diag
 	err = cmd.Run()
@@ -82,12 +90,40 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 	case out.exceeded:
 		return nil, "adapter_output_limit"
 	case err != nil:
-		if tool == "kubectl" {
+		switch tool {
+		case "kubectl":
 			return nil, classifyCluster(string(diag.buf))
+		case "trivy":
+			return nil, diagnosis(string(diag.buf), scannerDiagnostics)
 		}
 		return nil, classify(string(diag.buf))
 	}
 	return out.buf, ""
+}
+
+type profileKey struct{}
+
+// withProfile lets the scanner sign in to a registry of AWS with the profile
+// of a target. Trivy takes it from the environment only.
+func withProfile(ctx context.Context, profile string) context.Context {
+	return context.WithValue(ctx, profileKey{}, profile)
+}
+
+// scannerEnv keeps the default profile of the user out of a scan. Nobody named
+// it, so nothing may be read with it.
+func scannerEnv(ctx context.Context) []string {
+	env := []string{"AWS_CONFIG_FILE=" + os.DevNull, "AWS_SHARED_CREDENTIALS_FILE=" + os.DevNull}
+	if profile, ok := ctx.Value(profileKey{}).(string); ok {
+		env = []string{"AWS_PROFILE=" + profile}
+	}
+	// Layers are unpacked in the first, and /tmp is often in memory. The second
+	// is where podman login leaves its sign-in on Linux.
+	for _, name := range []string{"TMPDIR", "XDG_RUNTIME_DIR"} {
+		if dir := os.Getenv(name); filepath.IsAbs(dir) {
+			env = append(env, name+"="+dir)
+		}
+	}
+	return env
 }
 
 // classify maps known diagnostics to a stable code. The text itself is
@@ -108,7 +144,8 @@ var awsDiagnostics = []diagnostic{
 	{"session_expired", []string{"expiredtoken", "token has expired", "sso session", "error loading sso token", "requestexpired", "aws sso login"}},
 	{"access_denied", []string{"unauthorizedoperation", "accessdenied", "not authorized to perform", "authorizationerror"}},
 	{"throttled", []string{"throttling", "requestlimitexceeded", "toomanyrequests", "rate exceeded", "slowdown"}},
-	{"gone", []string{"clusternotfound", "servicenotfound", "loadbalancernotfound", "listenernotfound", "(resourcenotfoundexception)",
+	{"not_scanned", []string{"(scannotfoundexception)"}},
+	{"gone", []string{"(imagenotfoundexception)", "(repositorynotfoundexception)", "clusternotfound", "servicenotfound", "loadbalancernotfound", "listenernotfound", "(resourcenotfoundexception)",
 		"(nosuchbucket)", "snapshotnotfound"}},
 	{"not_enabled", []string{"optinrequired"}},
 	{"unset", []string{"nosuchpublicaccessblockconfiguration", "nosuchbucketpolicy"}},
@@ -128,6 +165,18 @@ var kubeDiagnostics = []diagnostic{
 	{"throttled", []string{"(toomanyrequests)", "too many requests"}},
 	{"cluster_certificate", []string{"x509:", "failed to verify certificate"}},
 	{"cluster_unreachable", []string{"unable to connect to the server", "was refused", "i/o timeout", "no such host", "no route to host", "handshake timeout"}},
+}
+
+var scannerDiagnostics = []diagnostic{
+	{"unsupported_scanner", []string{"unknown flag", "unknown command", "invalid argument"}},
+	{"scanner_busy", []string{"cache may be in use by another process"}},
+	{"scanner_database", []string{"on the first run", "failed to download vulnerability db", "database error"}},
+	{"platform_missing", []string{"no child with platform"}},
+	{"image_not_found", []string{"manifest_unknown", "name_unknown", "manifest unknown", "404 not found"}},
+	{"throttled", []string{"toomanyrequests", "too many requests"}},
+	{"registry_denied", []string{"unauthorized", "denied", "403 forbidden", "no basic auth credentials"}},
+	{"registry_unreachable", []string{"no such host", "connection refused", "i/o timeout", "network is unreachable", "no route to host", "tls handshake timeout", "x509:"}},
+	{"no_space", []string{"no space left on device"}},
 }
 
 func diagnosis(stderr string, rules []diagnostic) string {

@@ -16,14 +16,20 @@ import jmespath
 
 BORNAGE = os.environ.get("BORNAGE", "bornage")
 ELB = re.compile(r".*:(?:loadbalancer/[a-z]+|targetgroup)/([^/]+)/")
-ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup)/([^/]+(?:/[^/]+)?)(?:/[0-9a-f-]+)?|arn:[^/]*:function:([^:]+)(?::[^:]+)?")
+ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup|addon)/([^/]+(?:/[^/]+)?)(?:/[0-9a-f-]+)?|arn:[^/]*:function:([^:]+)(?::[^:]+)?")
 IAM_NAME = re.compile(r"arn:aws[a-z-]*:iam::[0-9a-z]*:(?:role|policy)/(?:.*/)?([^/]+)")
 REASON = re.compile(r"\((\S+) (\S+) GMT\)$")
 KINDS = {"Time": 5, "ELBName": 11, "ARNName": 12, "IAMName": 13, "ReasonTime": 14, "Amount": 15}  # catalog.Kind
 
 
+class Denied(Exception):
+    pass
+
+
 def run(*args, unset=False):
     p = subprocess.run(args, capture_output=True, text=True)
+    if "(AccessDenied" in p.stderr:
+        raise Denied
     if unset and re.search(r"\((NoSuchPublicAccessBlockConfiguration|NoSuchBucketPolicy)\)", p.stderr):
         return {}
     return json.loads(p.stdout) if p.stdout.startswith("{") else sys.exit(f"{args[0]} failed with exit code {p.returncode}")
@@ -89,7 +95,12 @@ def main():
     def compare(op):
         failed = False
         command = [op["Service"], op["Command"]]
-        items = list(read(target, op))
+        try:
+            items = list(read(target, op))
+        except Denied:
+            code = (run(BORNAGE, "aws", "-t", name, *command)["results"][0].get("error") or {}).get("code")
+            expected_denial = op["Optional"] and code == "access_denied"
+            return not expected_denial, f"{' '.join(command):45} denied, {'as without --optional' if expected_denial else 'and bornage says ' + str(code)}"
         fields = {f["Name"]: f for f in op["Fields"]}
         key = op["Fields"][0]
         want = {expected(key, i): i for i in items}
@@ -125,7 +136,8 @@ def main():
 
     failed = 0
     with ThreadPoolExecutor(4) as pool:
-        for differs, line in pool.map(compare, catalog):
+        # An operation with "Given" needs a name from another answer.
+        for differs, line in pool.map(compare, [op for op in catalog if not op["Given"]]):
             failed += differs
             print(line, flush=True)
     return bool(failed)

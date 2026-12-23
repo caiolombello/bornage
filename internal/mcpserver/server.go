@@ -70,6 +70,13 @@ type exposedInput struct {
 	Types    []string `json:"types,omitempty" jsonschema:"only these resource types, without the limit of 20 per type"`
 }
 
+type vulnerableInput struct {
+	Clusters []string `json:"clusters" jsonschema:"clusters to read"`
+	About    string   `json:"about,omitempty" jsonschema:"one image such as nginx:1.29 for its vulnerable packages and fixes, or one vulnerability such as CVE-2025-30204 for the images that have it. Omit for all images"`
+	Scan     bool     `json:"scan,omitempty" jsonschema:"also examine what nothing else did with the Trivy on this machine. Downloads the images and takes minutes. Call it again to go on"`
+	Limit    int      `json:"limit,omitempty" jsonschema:"maximum records"`
+}
+
 type kubeInput struct {
 	Clusters []string `json:"clusters" jsonschema:"clusters to read"`
 	Kind     string   `json:"kind" jsonschema:"kind of object"`
@@ -144,7 +151,7 @@ func New(e *engine.Engine, targets []config.Target, clusters []config.Cluster, o
 	}
 	one := 1.0
 	limit, depth := float64(o.Limit), 6.0
-	maxID, maxSQL, maxItems := 281, 2048, 16
+	maxID, maxSQL, maxItems, maxImage := 281, 2048, 16, 512
 
 	add(srv, s, "bornage_catalog", "Catalog", "List the served targets and readable operations, or the fields of one operation. Contacts nothing.", false,
 		func(in *jsonschema.Schema) { in.Properties["operation"].Enum = known }, s.catalog)
@@ -167,6 +174,15 @@ func New(e *engine.Engine, targets []config.Target, clusters []config.Cluster, o
 				p["fields"].MaxItems, p["where"].MaxItems = &maxItems, &maxItems
 				p["limit"].Minimum, p["limit"].Maximum = &one, &limit
 			}, s.kube)
+	}
+	if len(clusters) > 0 {
+		add(srv, s, "bornage_vulnerable", "Vulnerable images", "List known vulnerabilities of the images that run in Kubernetes clusters, with the version that has the fix, from the Trivy Operator, Amazon Inspector or ECR, or with scan from the Trivy on this machine. not_verified means that nobody looked, never that an image is clean. Read-only.", true,
+			func(in *jsonschema.Schema) {
+				p := in.Properties
+				targetList(p["clusters"], served)
+				p["about"].MaxLength = &maxImage
+				p["limit"].Minimum, p["limit"].Maximum = &one, &limit
+			}, s.vulnerable)
 	}
 	add(srv, s, "bornage_trace", "Trace", "Follow references from one resource in both directions, for example everything that uses a security group. Starts with the route to the internet and its public address. Read-only.", true,
 		func(in *jsonschema.Schema) {
@@ -213,6 +229,14 @@ func New(e *engine.Engine, targets []config.Target, clusters []config.Cluster, o
 				p["within"].Type, p["within"].Types = "integer", nil
 				p["within"].Minimum, p["within"].Maximum = &zero, &days
 			}, s.expiring)
+	}
+	if len(targets) > 0 {
+		add(srv, s, "bornage_outdated", "Outdated", "List what Amazon EKS warns about before an upgrade, such as APIs in use that the next version removes, and EKS add-ons that are behind. Read-only.", true,
+			func(in *jsonschema.Schema) {
+				p := in.Properties
+				targetList(p["targets"], names)
+				p["types"].Items.Enum = anys(engine.OutdatedTypes())
+			}, s.outdated)
 	}
 	if slices.ContainsFunc(targets, func(t config.Target) bool { return t.Connection != "" }) {
 		add(srv, s, "bornage_query", "Query", "Run a constrained SELECT through Steampipe. Results may be cached. Read-only.", true,
@@ -329,6 +353,24 @@ func (s *server) kube(ctx context.Context, in kubeInput) (report.Report, int, er
 	}
 	rep, err := s.engine.KubeInventory(ctx, clusters, engine.Inventory{Operation: "kube " + in.Kind, Fields: in.Fields, Where: in.Where, CountBy: in.CountBy})
 	return rep, in.Limit, err
+}
+
+func (s *server) vulnerable(ctx context.Context, in vulnerableInput) (report.Report, int, error) {
+	clusters, err := s.pickClusters(in.Clusters)
+	if err != nil || len(clusters) == 0 {
+		return report.Report{}, 0, errTarget
+	}
+	rep, err := s.engine.Vulnerable(ctx, clusters, engine.Vulnerable{About: in.About, Scan: in.Scan})
+	return rep, in.Limit, err
+}
+
+func (s *server) outdated(ctx context.Context, in typesInput) (report.Report, int, error) {
+	targets, err := s.pick(in.Targets)
+	if err != nil {
+		return report.Report{}, 0, err
+	}
+	rep, err := s.engine.Outdated(ctx, targets, in.Types)
+	return rep, 0, err
 }
 
 func (s *server) catalog(_ context.Context, in catalogInput) (report.Report, int, error) {

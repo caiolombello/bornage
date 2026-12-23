@@ -13,6 +13,7 @@ go build -trimpath -o bin/bornage ./cmd/bornage
 go build -trimpath -o bin/fixtures/aws ./fixtures/adapter
 ln -sf aws bin/fixtures/steampipe
 ln -sf aws bin/fixtures/kubectl
+ln -sf aws bin/fixtures/trivy
 install -m 600 config.example.json "$home/config.json"
 
 bornage() {
@@ -42,3 +43,6 @@ show expiring -t lab-east
 show kube -c platform pods --count-by images
 show trace -c platform deployment/shop/web
 show exposed -c platform
+show vulnerable -c platform --scan
+show vulnerable -c platform CVE-2026-4444
+show outdated -t lab-east

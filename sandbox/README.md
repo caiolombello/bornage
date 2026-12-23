@@ -23,6 +23,17 @@ cd sandbox && terraform destroy
 
 [exposed](exposed/main.tf) is a separate, smaller estate for `bornage exposed`, used the same way from its own directory. One instance accepts two ports from every address, and nothing listens on them. Its buckets, snapshots, image and function stay private. A public bucket is only tested with synthetic data.
 
+[eks](eks/main.tf) is a cluster with one node, for what crosses the border between Kubernetes and AWS. It costs about 0.25 US dollars per hour. The node needs no internet access. The one load balancer is open to everyone, and nothing listens behind it. Its variables are described in the file. Then:
+
+```sh
+aws eks update-kubeconfig --name bornage-eks --alias admin --profile ADMIN --region us-east-1 --kubeconfig ./kube-admin
+bornage policy --kubernetes | kubectl --kubeconfig ./kube-admin apply -f -
+kubectl --kubeconfig ./kube-admin create clusterrolebinding bornage-read-only --clusterrole bornage-read-only --group bornage-readers
+sed -e 's/ACCOUNT/000000000000/' -e 's/TAGS/sandbox=bornage/' workloads.yaml | kubectl --kubeconfig ./kube-admin apply -f -
+```
+
+Before `terraform destroy`, run `kubectl --kubeconfig ./kube-admin delete service web -n shop` and wait until the load balancer and its security group are gone. In an account that GuardDuty watched, it installed an add-on in the cluster and added routes to the route table by itself. Both went away with the cluster and the VPC. The node waits for the private endpoints, so it can take ten minutes to join. This directory was applied in steps, not once from start to end.
+
 `live_check.py` reads every operation with the AWS CLI, with bornage and, if the target has a connection, through Steampipe. It prints counts and field names, never an ID.
 
 - `tags` and `instance_profile` help in organizations that require them.

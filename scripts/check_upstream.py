@@ -26,7 +26,8 @@ WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "CidrIpv6": "::/0", "DestinationC
 # Members that hold more than one kind of value. The fields only need to match one.
 VARIANTS = [{"Key": "Name", "GatewayId": "igw-x", "URI": "http://acs.amazonaws.com/groups/global/AllUsers", "Id": "i-x", "LifecycleSupportName": "x-standard-support"},
             {"GatewayId": "vpce-x", "URI": "http://acs.amazonaws.com/groups/global/AuthenticatedUsers", "Id": "10.0.0.1", "LifecycleSupportName": "x-extended-support"},
-            {"Id": "arn:aws:lambda:x:x:function:x"}, {"Id": "arn:aws:elasticloadbalancing:x:x:loadbalancer/x/x/x"}, {"Key": "aws:eks:cluster-name"}]
+            {"Id": "arn:aws:lambda:x:x:function:x"}, {"Id": "arn:aws:elasticloadbalancing:x:x:loadbalancer/x/x/x"}, {"Key": "aws:eks:cluster-name"},
+            {"key": "package_name"}, {"key": "package_version"}]
 
 
 def sample(shape, name="", depth=0):
@@ -104,9 +105,9 @@ def main():
         op["Steps"] = op["Steps"] or []
         errors += [f"{label}: {e}" for e in check_steps(op, model, paginators)]
         required = {"--" + xform_name(n, "-") for n in operation.input_shape.required_members}
-        if required - {s["Flag"] for s in op["Steps"]} - set(op["Extra"] or []):
+        if required - {s["Flag"] for s in op["Steps"]} - set(op["Extra"] or []) - set(op["Given"] or []):
             errors.append(f"{label}: a required argument is missing")
-        used = {a for a in [*(op["Extra"] or []), *(op["Public"] or []), *(f["Arg"] for f in op["Fields"])] if a.startswith("--")}
+        used = {a for a in [*(op["Extra"] or []), *(op["Public"] or []), *(op["Given"] or []), *(f["Arg"] for f in op["Fields"])] if a.startswith("--")}
         if used - set(flags(operation)):
             errors.append(f"{label}: no such argument {used - set(flags(operation))}")
         result = pages and pages["result_key"]
@@ -116,7 +117,7 @@ def main():
             token = next((m for m in operation.output_shape.members if m.lower() == "nexttoken"), None)
             if token and op["More"] != token + "!=`null`":
                 errors.append(f"{label}: More does not notice {token}")
-        elif "limit_key" not in pages or (op["Group"] or op["Items"]) not in ([result] if isinstance(result, str) else result):
+        elif "limit_key" not in pages or (op["Group"] or op["Items"]).split("[]")[0] not in ([result] if isinstance(result, str) else result):
             errors.append(f"{label}: --max-items or --page-size does not apply to the projected list")
         limit = pages and operation.input_shape.members[pages["limit_key"]].metadata.get("max")
         if limit and not op["NativePageSize"] and (op["PageSize"] or 100) > limit:
@@ -132,7 +133,10 @@ def main():
         if op["Owner"] and not rows[0]["_owner"]:
             errors.append(f"{label}: owner path is empty")
         name = (op["Group"] or op["Items"]).strip("[]")
-        top = operation.output_shape if name == "@" else operation.output_shape.members[name]
+        top = operation.output_shape
+        for part in [] if name == "@" else name.split("."):
+            top = top.members[part.removesuffix("[]")]
+            top = top.member if part.endswith("[]") else top
         top = top if op["Items"].startswith("[") else top.member  # one item, not a list
         item = top.members[op["Items"]].member if op["Group"] else top
         for field in op["Fields"]:
@@ -141,6 +145,8 @@ def main():
             value = row[field["Name"]]
             if value in (None, []) or ((field["List"] and not field["Comma"]) != isinstance(value, list)):
                 errors.append(f"{label}: {field['Name']} is empty or has the wrong shape")
+            if isinstance(value, list) and any("" in str(v).split("|") for v in value if "|" in str(v)):
+                errors.append(f"{label}: {field['Name']} joins a member that does not exist")
             if field["Among"] and jmespath.search(field["Among"], sample(operation.output_shape))[0] != "x":
                 errors.append(f"{label}: {field['Name']} is compared with nothing")
             if field["Enum"] and set(field["Enum"]) - set(enum(item, field["Path"])):

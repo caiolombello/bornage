@@ -66,6 +66,7 @@ type app struct {
 	named   []string // clusters
 	workers int
 	timeout time.Duration
+	timed   []func() bool // tells for each command whether --timeout was given
 	failed  bool
 }
 
@@ -184,6 +185,9 @@ func (a *app) clustered() (*engine.Engine, []config.Target, []config.Cluster, er
 func (a *app) engine(cfg *config.Config, caller string) *engine.Engine {
 	e := engine.New(cfg, a.run, caller)
 	e.Workers, e.Timeout = a.workers, a.timeout
+	if slices.ContainsFunc(a.timed, func(given func() bool) bool { return given() }) {
+		e.ScanTimeout = a.timeout
+	}
 	return e
 }
 
@@ -220,6 +224,7 @@ func (a *app) runFlags(cmd *cobra.Command) *cobra.Command {
 	f := cmd.Flags()
 	f.IntVar(&a.workers, "concurrency", 8, "simultaneous adapter processes, 1-8")
 	f.DurationVar(&a.timeout, "timeout", 30*time.Second, "deadline for the whole command, up to 5m")
+	a.timed = append(a.timed, func() bool { return f.Changed("timeout") })
 	if f.Lookup("target") == nil {
 		return cmd
 	}
@@ -258,7 +263,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.kubeCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.kubeCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.vulnerableCmd(), a.outdatedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -518,7 +523,8 @@ Empty means not known. It needs an optional permission, see "bornage policy
 --help".
 
 It describes configuration. It sends nothing to the resources, and it does not
-check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
+check network ACLs, VPC Block Public Access, firewalls, object permissions,
+CloudFront or API Gateway.
 A type is listed under "not_checked" when bornage could not see all of it, so
 no records does not mean safe. At most 20 records per type are listed. Name a
 type to list all of it.
@@ -632,6 +638,97 @@ listed. Name a type to list all of it.`,
 	}
 	cmd.Flags().IntVar(&within, "within", within, "days to look ahead, 0-3650")
 	return a.scopeFlags(cmd)
+}
+
+func (a *app) vulnerableCmd() *cobra.Command {
+	in := engine.Vulnerable{}
+	cmd := &cobra.Command{
+		Use:   "vulnerable [IMAGE|VULNERABILITY]",
+		Short: "List known vulnerabilities of the images that run in a cluster",
+		Long: `List known vulnerabilities of the images that run in a cluster.
+
+Without a name there is one record for each image in use, with a status:
+
+  vulnerable     counts of different vulnerabilities by severity. fixable says
+                 how many of the critical and high ones have a fix
+  none_known     it was examined, and nothing is known today
+  not_verified   nobody examined it, or the answer proves nothing. "why" says
+                 what is missing. This does not mean that it is clean
+
+With an image, such as nginx:1.29, there is one record for each vulnerable
+package and the version that has the fix. With a vulnerability, such as
+CVE-2025-30204, there is one for each image that has it, and what uses it.
+
+The answers come from what is already there, in this order:
+
+  trivy_operator Reports in the cluster, when the Trivy Operator runs there
+  inspector      Amazon Inspector, for images in Amazon ECR of the target that
+                 the cluster is linked to in the config
+  ecr_basic      basic scanning of ECR. Packages of the operating system only
+  trivy          only with --scan: the Trivy on this machine, for what is left
+
+--scan downloads each image from its registry, and a database once a day, one
+to two gigabytes on disk. It installs nothing in the cluster. Private registries
+need the sign-in that docker login left, or podman login on Linux, and Amazon
+ECR a role that may pull. It takes up to 5 minutes, or --timeout. Run it again
+to go on, because Trivy remembers what it examined. It needs Trivy 0.72 or later.
+
+Images are matched by the digest that runs. When only the tag is known,
+matched_by says so. An examination without findings that is older than 7 days
+does not count, and neither does one of an operating system without support.`,
+		Example: `  bornage vulnerable -c platform
+  bornage vulnerable -c platform --scan
+  bornage vulnerable -c platform nginx:1.29
+  bornage vulnerable -c platform CVE-2025-30204`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.check(); err != nil {
+				return err
+			}
+			cfg, err := config.Load(config.Path())
+			if err != nil {
+				return err
+			}
+			clusters, err := cfg.SelectClusters(a.named)
+			if err != nil {
+				return err
+			}
+			in.About = strings.Join(args, "")
+			return a.emit(a.engine(cfg, "cli").Vulnerable(cmd.Context(), clusters, in))
+		},
+	}
+	cmd.Flags().BoolVar(&in.Scan, "scan", false, "examine what is left with the Trivy on this machine, which downloads images")
+	return a.clusterFlag(a.runFlags(cmd))
+}
+
+func (a *app) outdatedCmd() *cobra.Command {
+	return a.scopeFlags(&cobra.Command{
+		Use:   "outdated [TYPE]...",
+		Short: "List what EKS warns about before an upgrade, and old add-ons",
+		Long: `List what EKS warns about before an upgrade, and old add-ons.
+
+  eks_insight          a check that EKS made of the cluster and that does not
+                       pass, such as an API in use that the next version of
+                       Kubernetes removes
+  eks_addon            an add-on older than the default for the Kubernetes
+                       version, no longer offered for it, or with a problem
+
+EKS repeats its checks once a day. Whether a cluster can go back after an
+upgrade is left out, see "bornage aws eks list-insights". Only add-ons that EKS
+manages are compared. For the end of support, see "bornage expiring", and for
+the images that run in the cluster "bornage vulnerable".`,
+		Example: `  bornage outdated -t lab-east
+  bornage outdated -g sandbox eks_addon`,
+		ValidArgs: engine.OutdatedTypes(),
+		Args:      cobra.ArbitraryArgs, // the engine names the valid types
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Outdated(cmd.Context(), targets, args))
+		},
+	})
 }
 
 func (a *app) snapshotCmd() *cobra.Command {
@@ -843,15 +940,17 @@ kubectl for the selected clusters and confirms their uid.`,
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace, exposed, expiring, optional, kubernetes := false, false, false, false, false
+	trace, exposed, expiring, vulnerable, outdated, optional, kubernetes := false, false, false, false, false, false, false
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy or Kubernetes ClusterRole",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, for trace and unused, for exposed, or for expiring. With targets
-selected it is limited to their Regions.
+operations, for trace and unused, for exposed, for expiring, for outdated, or for
+vulnerable. With targets selected it is limited to their Regions.
 Two reads are left out unless --optional or --operation names them, because
 everything else works without them: what IAM roles allow, for trace and exposed,
-and what AWS Compute Optimizer calls idle, for unused.
+and what AWS Compute Optimizer calls idle, for unused. What ECR and Amazon
+Inspector found in images is only included with --vulnerable. bornage never
+prints the permission to pull images, which --scan needs for private ones.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.
 
@@ -863,7 +962,7 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if kubernetes {
-				if trace || exposed || expiring || optional || len(operations)+len(a.targets)+len(a.groups) > 0 {
+				if trace || exposed || expiring || vulnerable || outdated || optional || len(operations)+len(a.targets)+len(a.groups) > 0 {
 					return errUsage
 				}
 				data, err := catalog.ClusterRole()
@@ -889,10 +988,17 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 			if expiring {
 				ops = append(ops, engine.ExpiringOperations()...)
 			}
+			if outdated {
+				ops = append(ops, engine.OutdatedOperations()...)
+			}
+			if vulnerable { // all of it is optional, so asking for it is enough
+				named = append(named, engine.VulnerableOperations()...)
+			}
 			if len(ops)+len(named) == 0 {
 				for i := range catalog.Ops {
 					ops = append(ops, &catalog.Ops[i])
 				}
+				ops = append(ops, engine.OutdatedOperations()...)
 			}
 			ops = append(slices.DeleteFunc(ops, func(op *catalog.Op) bool { return op.Optional && !optional }), named...)
 			var regions []string
@@ -921,6 +1027,8 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
 	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
+	f.BoolVar(&outdated, "outdated", false, "allow what outdated reads")
+	f.BoolVar(&vulnerable, "vulnerable", false, "allow what vulnerable reads from ECR")
 	f.BoolVar(&kubernetes, "kubernetes", false, "print the ClusterRole for the reader of a cluster")
 	f.BoolVar(&optional, "optional", false, "also allow the optional reads among those")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")

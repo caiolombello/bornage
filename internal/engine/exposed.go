@@ -67,7 +67,7 @@ var exposedRules = []exposedRule{
 }
 
 const (
-	exposedNote  = "Open by configuration, which can be intended. bornage does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway."
+	exposedNote  = "Open by configuration, which can be intended. bornage does not check network ACLs, VPC Block Public Access, firewalls, object permissions, CloudFront or API Gateway."
 	analyzerNote = " resource_policy needs an IAM Access Analyzer for external access in this account and Region. AWS does not charge for it."
 )
 

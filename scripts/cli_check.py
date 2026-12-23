@@ -8,6 +8,7 @@ sends every AWS CLI call to the local server, so nothing reaches AWS.
 Needs Go and AWS CLI v2. Usage: scripts/cli_check.py [WORD...]
 Words select the cases that contain all of them.
 """
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,9 +28,34 @@ ROOT = Path(__file__).resolve().parent.parent
 CAP = 10000  # engine.sourceLimit
 ACCOUNT = "111111111111"
 CALLS = 100  # engine.callLimit
+REGISTRY = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com"
+UID = "0f0e0d0c-0b0a-4908-8706-050403020100"
+FINDINGS = 1200  # of one image, more than a page
 ECS = f"arn:aws:ecs:us-east-1:{ACCOUNT}:"
 
 lock = threading.Lock()
+
+
+def digest(name):
+    return "sha256:" + hashlib.sha256(name.encode()).hexdigest()
+
+
+def cluster(kind):
+    """The answers of a small cluster whose images come from ECR."""
+    def pod(name):
+        return {"metadata": {"name": name, "namespace": "shop"}, "spec": {"nodeName": "n", "containers": [{"name": "c", "image": f"{REGISTRY}/shop/{name}:1"}]},
+                "status": {"phase": "Running", "containerStatuses": [{"name": "c", "imageID": f"{REGISTRY}/shop/{name}@{digest(name)}"}]}}
+    return {"namespaces": [{"metadata": {"name": "kube-system", "uid": UID}}], "nodes": [{"metadata": {"name": "n"}, "status": {"nodeInfo": {"architecture": "arm64"}}}],
+            "pods": [pod(n) for n in ("inspected", "many", "basic", "index", "unknown")], "cronjobs": []}[kind]
+
+
+KUBECTL = """#!/bin/sh
+for path; do :; done
+case "$path" in
+%s
+*) echo 'Error from server (NotFound): the server could not find the requested resource' >&2; exit 1 ;;
+esac
+"""
 
 
 def xml(action, body):
@@ -129,6 +156,41 @@ def answer(state, action, params):
         cluster, name = params["names"]
         return json.dumps({"association": {"associationId": name, "clusterName": cluster, "namespace": "shop", "serviceAccount": "web", "roleArn": f"arn:aws:iam::{ACCOUNT}:role/web",
                                            "associationArn": f"arn:aws:eks:us-east-1:{ACCOUNT}:podidentityassociation/{cluster}/{name}"}})
+    if action == "ListAddons":
+        return json.dumps({"addons": ["coredns", "vpc-cni"]})
+    if action == "DescribeAddon":
+        name, addon = params["names"]
+        return json.dumps({"addon": {"addonName": addon, "clusterName": name, "status": "ACTIVE", "addonVersion": "v1.12.4-eksbuild.1", "createdAt": 1577836800, "modifiedAt": 1577836800,
+                                     "health": {"issues": [{"code": "AccessDenied", "message": "x"}] if addon == "vpc-cni" else []}, "addonArn": f"arn:aws:eks:us-east-1:{ACCOUNT}:addon/{name}/{addon}/00000000-0000-0000-0000-000000000000"}})
+    if action == "DescribeAddonVersions":
+        assert params["query"]["kubernetesVersion"] == ["1.35"], params
+        rows = [{"addonVersion": v, "compatibilities": [{"clusterVersion": "1.35", "platformVersions": ["*"], "defaultVersion": v.startswith("v1.12.10")}]} for v in ("v1.12.10-eksbuild.1", "v1.12.4-eksbuild.1")]
+        return json.dumps({"addons": [{"addonName": params["query"]["addonName"][0], "addonVersions": rows}]})
+    if action in ("ListInsights", "DescribeInsight"):
+        row = {"id": "00000000-0000-0000-0000-00000000000%d", "name": "Deprecated APIs", "category": "UPGRADE_READINESS", "kubernetesVersion": "1.36", "lastRefreshTime": 1577836800, "lastTransitionTime": 1577836800}
+        rows = [{**row, "id": row["id"] % i, "insightStatus": {"status": s, "reason": "x"}} for i, s in enumerate(("PASSING", "ERROR"))]
+        if action == "ListInsights":
+            return json.dumps({"insights": rows})
+        assert params["names"][1] == rows[1]["id"], params  # nothing to ask about one that passes
+        return json.dumps({"insight": {**rows[1], "resources": [], "categorySpecificSummary": {"deprecationDetails": [
+            {"usage": f"/apis/{n}/v1beta1/x", "replacedWith": f"/apis/{n}/v1/x", "stopServingVersion": "1.36", "clientStats": c} for n, c in (("used", [{"userAgent": "x", "numberOfRequestsLast30Days": 1}]), ("idle", []))]}}})
+    if action == "DescribeImageScanFindings":
+        name, asked = params["repositoryName"].removeprefix("shop/"), params["imageId"]["imageDigest"]
+        head = {"registryId": ACCOUNT, "repositoryName": params["repositoryName"], "imageId": params["imageId"]}
+        if name in ("index", "unknown") and asked == digest(name):
+            return 400, json.dumps({"__type": "ScanNotFoundException", "message": f"Image scan does not exist for the image with '{asked}'"})
+        if name == "basic":
+            rows = [{"name": "CVE-2026-1", "severity": "HIGH", "attributes": [{"key": "package_version", "value": "1:2~deb12u1"}, {"key": "package_name", "value": "libstdc++6"}]}]
+            return json.dumps({**head, "imageScanStatus": {"status": "COMPLETE"}, "imageScanFindings": {"imageScanCompletedAt": int(time.time()) - 60, "findings": rows}})
+        ids, token = page({"items": FINDINGS if name == "many" else 1}, {**params, "NextToken": params.get("nextToken")}, "maxResults", 100)
+        rows = [{"severity": "CRITICAL", "status": "ACTIVE", "packageVulnerabilityDetails": {"vulnerabilityId": f"CVE-2026-{i:04}", "vulnerablePackages": [
+            {"name": "openssl", "version": "3.0", "release": "1", "fixedInVersion": "0:3.1-1"}]}} for i in ids]
+        return json.dumps({**head, "imageScanStatus": {"status": "ACTIVE"}, "imageScanFindings": {"imageScanCompletedAt": 1577836800, "enhancedFindings": rows}, **({"nextToken": token} if token else {})})
+    if action == "BatchGetImage":
+        assert len(params["acceptedMediaTypes"]) == 2 and len(params["imageIds"]) == 1, params
+        rows = [{"digest": digest(a), "platform": {"os": "linux", "architecture": a}} for a in ("amd64", "arm64")]
+        found = [{"imageManifest": json.dumps({"manifests": rows})}] if params["repositoryName"] == "shop/index" else []
+        return json.dumps({"images": found, "failures": []})
     if action == "ListNodegroups":
         return json.dumps({"nodegroups": ["general"]})
     if action == "DescribeNodegroup":
@@ -203,10 +265,15 @@ def rest(service, path, query):
         return "ListFunctionUrlConfigs", [path.split("/functions/")[1].split("/")[0]]
     if service == "eks" and path.startswith("/cluster-versions"):
         return "DescribeClusterVersions", []
+    if service == "eks" and path.startswith("/addons/"):
+        return "DescribeAddonVersions", []
     if service == "eks":
         names = [unquote(p) for p in path.strip("/").split("/")][1:]
         if "pod-identity-associations" in names:
             return "DescribePodIdentityAssociation" if len(names) == 3 else "ListPodIdentityAssociations", names[::2]
+        for kind, action in (("addons", "Addon"), ("insights", "Insight")):
+            if kind in names:
+                return f"Describe{action}" if len(names) == 3 else f"List{action}s", names[::2]
         return {0: "ListClusters", 1: "DescribeCluster", 2: "ListNodegroups", 3: "DescribeNodegroup"}[len(names)], names[::2]
     return "ListFunctions", []
 
@@ -287,6 +354,9 @@ case " $* " in *" s3control "*) export HTTP_PROXY="http://$host"; host=fake.inva
 exec {shlex.quote(os.path.realpath(real))} "$@" --endpoint-url "http://$host"
 """)
     (path / "aws").chmod(0o755)
+    answers = "\n".join(f"*/{kind}*) echo {shlex.quote(json.dumps({'kind': 'List', 'items': cluster(kind)}))} ;;" for kind in ("namespaces", "nodes", "pods", "cronjobs"))
+    (path / "kubectl").write_text(KUBECTL % answers)
+    (path / "kubectl").chmod(0o755)
     env = {"HOME": str(home), "PATH": f"{path}:/usr/bin:/bin", "BORNAGE_CONFIG": str(home / "config.json")}
     out = subprocess.run([home / "bornage", *args, "--timeout", "2m"], env=env, capture_output=True, text=True)
     server.shutdown()
@@ -305,7 +375,8 @@ def main():
         (home / ".aws/config").write_text("[profile lab]\naws_access_key_id = made-up\naws_secret_access_key = made-up\n")
         config = home / "config.json"
         config.write_text(json.dumps({"version": 1, "targets": [
-            {"name": "lab", "profile": "lab", "account": ACCOUNT, "region": "us-east-1", "role": "BornageReadOnly"}]}))
+            {"name": "lab", "profile": "lab", "account": ACCOUNT, "region": "us-east-1", "role": "BornageReadOnly"}],
+            "clusters": [{"name": "real", "context": "x", "uid": UID, "target": "lab"}]}))
         config.chmod(0o600)
         subprocess.run(["go", "build", "-o", home / "bornage", "./cmd/bornage"], cwd=ROOT, check=True)
         catalog = json.loads(subprocess.check_output(["go", "run", "./scripts/catalogjson"], cwd=ROOT))
@@ -372,6 +443,26 @@ def main():
             _, result, error, code, _ = run(home, real, ["unused", "-t", "lab", "idle"], items=0)
             return code == 0 and result["not_checked"] == ["idle"] and "not turned it on" in result["note"], f"exit {code}, error {error}, {result['note']}"
 
+        def outdated():
+            """Notices with their details, and add-ons against what EKS offers."""
+            _, result, error, code, _ = run(home, real, ["outdated", "-t", "lab"], items=1)
+            got = [(r["id"][-10:], r["why"][:24], r["default_version"], r["details"]) for r in result["records"]]
+            return (code == 0 and "not_checked" not in result and got == [
+                ("0000000001", "EKS reports an error, so", None, ["in use: /apis/used/v1beta1/x", "replaced with: /apis/used/v1/x", "removed in: 1.36"]), ("c0/vpc-cni", "EKS reports a problem wi", None, ["AccessDenied"]),
+                ("c0/coredns", "older than the default f", "v1.12.10-eksbuild.1", []), ("c0/vpc-cni", "older than the default f", "v1.12.10-eksbuild.1", [])]), f"exit {code}, error {error}, {got}, {result.get('sources')}"
+
+        def vulnerable():
+            """Both kinds of scan, more findings than a page, and an image that is a list."""
+            _, result, error, code, calls = run(home, real, ["vulnerable", "-c", "real"])
+            got = {r["image"].split("/")[-1]: (r["status"], r["source"], r["critical"], r["high"], r["fixable"], r["why"]) for r in result["records"]}
+            want = {"many:1": ("vulnerable", "inspector", FINDINGS, 0, FINDINGS, None), "inspected:1": ("vulnerable", "inspector", 1, 0, 1, None), "index:1": ("vulnerable", "inspector", 1, 0, 1, None),
+                    "basic:1": ("vulnerable", "ecr_basic", 0, 1, None, None), "unknown:1": ("not_verified", "ecr", None, None, None, "not_scanned")}
+            return code == 0 and got == want and calls["BatchGetImage"] == 2, f"exit {code}, error {error}, {got}, {calls}, {result.get('sources')}"
+
+        def vulnerable_throttled():
+            _, result, error, code, _ = run(home, real, ["vulnerable", "-c", "real"], throttle=always)
+            return code == 1 and result["records"] and not any(r["status"] == "none_known" for r in result["records"]) and result["not_checked"] == ["kube_image"], f"exit {code}, error {error}, {result['records']}"
+
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
                  for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates", "elb describe-load-balancers")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
@@ -379,13 +470,14 @@ def main():
             ("elbv2 describe-listeners", 5, 5, False), ("elbv2 describe-listeners", CALLS + 5, CALLS, True),
             ("elbv2 describe-target-health", 5, 5, False), ("elbv2 describe-target-health", CALLS + 5, CALLS, True),
             ("ecs describe-clusters", CALLS + 5, CALLS + 5, False), ("ecs describe-services", 12, 144, False),
-            ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("eks describe-pod-identity-association", 5, 5, False), ("s3api list-buckets", 5, 5, False),
+            ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("eks describe-pod-identity-association", 5, 5, False),
+            ("eks describe-addon", 5, 10, False), ("eks list-insights", 5, 10, False), ("eks describe-insight", 5, 5, False), ("s3api list-buckets", 5, 5, False),
             ("s3api get-public-access-block", CALLS + 5, CALLS, True), ("s3api get-bucket-policy-status", 5, 5, False), ("s3api get-bucket-acl", 5, 5, False),
             ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False),
             ("iam get-account-authorization-details", CAP + 500, CAP, True), ("compute-optimizer get-idle-recommendations", 100, 100, False),
             ("compute-optimizer get-idle-recommendations", 105, 100, True))]
-        cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog]
-        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ())]
+        cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog if not op["Given"]]
+        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ()), (outdated, ()), (vulnerable, ()), (vulnerable_throttled, ())]
         cases = [c for c in cases if all(word in f"{c[0].__name__} {c[1]}" for word in sys.argv[1:])]
         failed = 0
         with ThreadPoolExecutor(max(2, os.cpu_count() // 3)) as pool:

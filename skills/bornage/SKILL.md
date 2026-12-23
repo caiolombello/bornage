@@ -1,6 +1,6 @@
 ---
 name: bornage
-description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, what is unused and what it costs, what expires or loses support soon, or what is public or open to the internet, across AWS accounts and Kubernetes clusters the operator has configured. Read-only. Not for changing anything or for reading logs, metrics or data.
+description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, what is unused and what it costs, what expires or loses support soon, which running container images have known vulnerabilities (CVEs), what blocks an EKS upgrade, or what is public or open to the internet, across AWS accounts and Kubernetes clusters the operator has configured. Read-only. Not for changing anything or for reading logs, metrics or data.
 ---
 
 # bornage
@@ -18,6 +18,8 @@ If you were given a target, read only that one and start with the question. Othe
 - What runs with an IAM role: `bornage trace -t TARGET role/NAME --depth 1`
 - Weak settings: `bornage aws -t TARGET ec2 describe-instances --where 'imds_v1=true'`, `ec2 describe-volumes --where 'encrypted=false'`, and for images from a publisher AWS does not name `ec2 describe-instance-image-metadata --where 'image_public=true' --where 'image_owner_alias='`
 - What runs in a Kubernetes cluster: `bornage kube -c CLUSTER pods --count-by images`. What it leads to in AWS: `bornage trace -c CLUSTER deployment/NAMESPACE/NAME`. What is open or dangerous: `bornage exposed -c CLUSTER`
+- Which images have known vulnerabilities: `bornage vulnerable -c CLUSTER`. Packages and fixes of one: `bornage vulnerable -c CLUSTER nginx:1.29`. Who has one: `bornage vulnerable -c CLUSTER CVE-2025-30204`. If images are `not_verified`, `--scan` examines them with the Trivy on this machine. It downloads them and takes minutes, so say that first. Run it again to go on
+- What EKS warns about before an upgrade, and old add-ons: `bornage outdated -t TARGET`
 - What changed: `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET`
 
 Put each `--where` in single quotes: `'subnet_ids=ID'` equal, or a list that contains it. `'state!=in-use'` the opposite. `'instance_id='` not set. `'not_after<2027-01-31'`, `'size>=100'` for dates and numbers.
@@ -27,7 +29,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 ## Operations
 
 - `ec2` describe-instances, describe-volumes, describe-security-groups, describe-network-interfaces, describe-subnets, describe-vpcs, describe-route-tables, describe-internet-gateways, describe-nat-gateways, describe-addresses, describe-vpc-endpoints, describe-images, describe-snapshots, describe-instance-image-metadata, get-snapshot-block-public-access-state
-- `kube`, with `-c CLUSTER`: namespaces, nodes, deployments, statefulsets, daemonsets, cronjobs, jobs, pods, services, endpointslices, ingresses, gateways, httproutes, networkpolicies, serviceaccounts, clusterroles, roles, clusterrolebindings, rolebindings
+- `kube`, with `-c CLUSTER`: namespaces, nodes, deployments, statefulsets, daemonsets, cronjobs, jobs, pods, services, endpointslices, ingresses, gateways, httproutes, networkpolicies, serviceaccounts, clusterroles, roles, clusterrolebindings, rolebindings, vulnerabilityreports
 - `elb` describe-load-balancers (classic)
 - `elbv2` describe-load-balancers, describe-listeners, describe-target-groups, describe-target-health
 - `autoscaling` describe-auto-scaling-groups
@@ -35,7 +37,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `acm` list-certificates
 - `lambda` list-functions, list-function-url-configs
 - `ecs` describe-clusters, describe-services
-- `eks` describe-cluster, describe-nodegroup, describe-cluster-versions, describe-pod-identity-association (optional)
+- `eks` describe-cluster, describe-nodegroup, describe-cluster-versions, describe-addon, list-insights, describe-insight, describe-pod-identity-association (optional)
 - `s3api` list-buckets, get-public-access-block, get-bucket-policy-status, get-bucket-acl
 - `s3control` get-public-access-block
 - `accessanalyzer` list-analyzers, list-findings
@@ -53,6 +55,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `exposed` shows configuration, which can be intended. Types in `not_checked` are unknown, so never call them safe. A `security_group` record is an open rule with no public address found behind it.
 - `role_access` is `full`, `full_within_boundary` or `not_full`. `not_full` can still be a lot, and null means not known. Never call either safe.
 - `cluster_access` is `full`, `all_secrets`, `full_in_namespace`, `no_token` or `not_full`. The last one can still be a lot, and null means not known.
+- In `vulnerable`, `not_verified` means that nobody examined the image or that the answer proves nothing. Never call it clean. `why` tells the reason. `none_known` holds for `scanned_at`, not forever. `unknown` severity is not low.
 - `monthly_usd` leaves out IOPS, traffic and discounts, and is null when the price is not known. Call it an estimate. The total leaves out `idle`, which has its own sum in `note`.
 - A `note` about optional reads is not an error. Say what was not read.
 - `change: maybe_new` means the earlier run could not judge that type, so it may not be new.

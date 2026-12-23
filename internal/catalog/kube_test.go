@@ -13,7 +13,7 @@ import (
 // The kinds are an allowlist too. Each one is named here, so that a new one
 // is a decision and not a side effect.
 func TestKindsAreReadOnlyAndConsistent(t *testing.T) {
-	want := strings.Fields("namespaces nodes deployments statefulsets daemonsets cronjobs jobs pods services endpointslices ingresses gateways httproutes networkpolicies serviceaccounts clusterroles roles clusterrolebindings rolebindings")
+	want := strings.Fields("namespaces nodes deployments statefulsets daemonsets cronjobs jobs pods services endpointslices ingresses gateways httproutes networkpolicies serviceaccounts clusterroles roles clusterrolebindings rolebindings vulnerabilityreports")
 	nodes := map[string]bool{"kube_workload": true}
 	for i := range Ops {
 		nodes[Ops[i].Node] = true
@@ -30,7 +30,7 @@ func TestKindsAreReadOnlyAndConsistent(t *testing.T) {
 	if !slices.Equal(have, want) {
 		t.Errorf("got %v", have)
 	}
-	path := regexp.MustCompile(`^/(api/v1|apis/[a-z0-9.]+/v1)/[a-z]+\?limit=500$`) // no namespace, name or subresource
+	path := regexp.MustCompile(`^/(api/v1|apis/[a-z0-9.]+/v1(alpha1)?)/[a-z]+\?limit=(500|20)$`) // no namespace, name or subresource
 	for i := range Kube {
 		op := &Kube[i]
 		if p := op.Kube.Path(""); !path.MatchString(p) || regexp.MustCompile(`secret|configmap|event|/log|proxy|exec`).MatchString(p) {

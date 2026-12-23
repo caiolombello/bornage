@@ -60,6 +60,9 @@ func TestDeniedBeforeAnythingStarts(t *testing.T) {
 		{"exposed", "-t", "lab-east", "kube_admin"}, {"exposed", "-c", "platform", "--save", "x.json"}, {"exposed", "-c", "platform", "--since", "x.json"}, {"exposed", "-c", "DO_NOT_PRINT"},
 		{"doctor", "-c", "platform"}, {"doctor", "--live", "-c", "DO_NOT_PRINT"}, {"mcp", "-c", "DO_NOT_PRINT"}, {"policy", "--kubernetes", "--trace"}, {"policy", "--kubernetes", "-t", "lab-east"},
 		{"unused", "-c", "platform"}, {"expiring", "-c", "platform"}, {"snapshot", "-c", "platform", "x.json"},
+		{"vulnerable"}, {"vulnerable", "-t", "lab-east"}, {"vulnerable", "-c", "platform", "--scan=DO_NOT_PRINT"}, {"vulnerable", "-c", "platform", "--severity=high"}, {"vulnerable", "-c", "platform", "a b"},
+		{"vulnerable", "-c", "platform", "nginx", "redis"}, {"vulnerable", "-c", "platform", "--", "--privileged"}, {"vulnerable", "-c", "platform", "--scan", "--timeout", "6m"}, {"vulnerable", "-c", "DO_NOT_PRINT"},
+		{"outdated"}, {"outdated", "-c", "platform"}, {"outdated", "-t", "lab-east", "bucket"}, {"policy", "--kubernetes", "--vulnerable"}, {"policy", "--kubernetes", "--outdated"},
 		{"DO_NOT_PRINT"}, {"--DO_NOT_PRINT"}, {"config", "init"},
 	} {
 		invoke(t, deny, 2, args...)
@@ -128,6 +131,9 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		{0, []string{"kube", "-c", "platform", "-c", "plain", "pods", "--fields", "*"}}, {0, []string{"kube", "-c", "platform", "pods", "--count-by", "images"}}, {1, []string{"kube", "-c", "forbidden", "pods"}},
 		{0, []string{"trace", "-c", "platform", "deployment/shop/web"}}, {1, []string{"trace", "-c", "no-aws", "pod/shop/debug"}}, {1, []string{"trace", "-c", "wrong-uid", "pod/shop/debug"}},
 		{0, []string{"exposed", "-c", "platform"}}, {0, []string{"exposed", "-c", "plain"}}, {1, []string{"exposed", "-c", "no-aws"}},
+		{0, []string{"vulnerable", "-c", "platform"}}, {0, []string{"vulnerable", "-c", "platform", "--scan"}}, {0, []string{"vulnerable", "-c", "plain", "registry.example/shop/web"}}, {0, []string{"vulnerable", "-c", "platform", "CVE-2026-4444"}},
+		{1, []string{"vulnerable", "-c", "platform", "nginx:1.29"}}, {1, []string{"vulnerable", "-c", "wrong-uid"}}, {1, []string{"vulnerable", "-c", "forbidden"}}, {1, []string{"vulnerable", "-c", "no-aws"}},
+		{0, []string{"kube", "-c", "platform", "vulnerabilityreports", "--fields", "*"}}, {0, []string{"outdated", "-g", "sandbox"}}, {1, []string{"outdated", "-t", "expired", "-t", "lab-east", "eks_addon"}},
 		{0, []string{"expiring", "-g", "sandbox"}}, {1, []string{"expiring", "-t", "denied", "--within", "3650"}},
 		{0, []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after<2026-04-30", "-w", "type!=PRIVATE"}},
 	} {
@@ -219,6 +225,11 @@ func TestLocalCommands(t *testing.T) {
 		"us-west-2":                                  {"policy", "-g", "sandbox"},
 		"rds:DescribeDBInstances":                    {"policy", "--trace"},
 		"eks:DescribeClusterVersions":                {"policy", "--expiring"},
+		"eks:DescribeAddonVersions":                  {"policy", "--outdated"},
+		`"eks:ListInsights"`:                         {"policy", "-t", "lab-east"},
+		"ecr:DescribeImageScanFindings":              {"policy", "--vulnerable"},
+		`"vulnerabilityreports"`:                     {"policy", "--kubernetes"},
+		"vulnerabilityreports":                       {"__complete", "kube", ""},
 		"iam:GetAccountAuthorizationDetails":         {"policy", "--exposed", "--optional"},
 		"compute-optimizer:GetIdleRecommendations":   {"policy", "--trace", "--optional"},
 		`"compute-optimizer:GetIdleRecommendations"`: {"policy", "--optional", "-t", "lab-east"},
@@ -238,7 +249,7 @@ func TestLocalCommands(t *testing.T) {
 	// Nobody gets the optional permissions without asking for them.
 	for _, args := range [][]string{{"policy"}, {"policy", "--trace", "--exposed", "--expiring"}, {"policy", "--operation", "ec2 describe-vpcs", "--optional"}} {
 		var out, errs bytes.Buffer
-		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || strings.Contains(out.String(), "iam:") || strings.Contains(out.String(), "compute-optimizer:") || !strings.Contains(out.String(), "ec2:") {
+		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || strings.Contains(out.String(), "iam:") || strings.Contains(out.String(), "compute-optimizer:") || strings.Contains(out.String(), "ecr:") || !strings.Contains(out.String(), "ec2:") {
 			t.Errorf("%v: exit %d %s", args, code, out.String())
 		}
 	}

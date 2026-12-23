@@ -130,10 +130,12 @@ const (
 )
 
 var optionalNotes = map[string]string{
-	roleDetails + " access_denied": "What IAM roles allow was not read, because that needs iam:GetAccountAuthorizationDetails. bornage policy --optional includes it.",
-	idleReads + " access_denied":   "What AWS Compute Optimizer calls idle was not read, because that needs compute-optimizer:GetIdleRecommendations. bornage policy --optional includes it.",
-	podIdentity + " access_denied": "Roles from EKS Pod Identity were not read, because that needs eks:ListPodIdentityAssociations and eks:DescribePodIdentityAssociation. bornage policy --optional includes them.",
-	idleReads + " not_enabled":     "What AWS Compute Optimizer calls idle was not read, because this account has not turned it on. AWS does not charge for it.",
+	roleDetails + " access_denied":      "What IAM roles allow was not read, because that needs iam:GetAccountAuthorizationDetails. bornage policy --optional includes it.",
+	idleReads + " access_denied":        "What AWS Compute Optimizer calls idle was not read, because that needs compute-optimizer:GetIdleRecommendations. bornage policy --optional includes it.",
+	podIdentity + " access_denied":      "Roles from EKS Pod Identity were not read, because that needs eks:ListPodIdentityAssociations and eks:DescribePodIdentityAssociation. bornage policy --optional includes them.",
+	catalog.Reports + " cluster_denied": "Reports of the Trivy Operator were not read, because the ClusterRole does not include them. If it runs in this cluster, apply bornage policy --kubernetes again.",
+	imageFindings + " access_denied":    "What Amazon ECR and Amazon Inspector found was not read, because that needs ecr:DescribeImageScanFindings. bornage policy --vulnerable prints it.",
+	idleReads + " not_enabled":          "What AWS Compute Optimizer calls idle was not read, because this account has not turned it on. AWS does not charge for it.",
 }
 
 // outside maps ID prefixes of default route targets that bornage does not

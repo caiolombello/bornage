@@ -1,4 +1,4 @@
-// Command adapter impersonates the AWS CLI, Steampipe or kubectl, depending on the
+// Command adapter impersonates the AWS CLI, Steampipe, kubectl or Trivy, depending on the
 // name it is started with. It serves internal/fixture data, opens no socket
 // and reads no credential or profile file.
 package main
@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jmespath/go-jmespath"
 
@@ -22,6 +23,10 @@ import (
 )
 
 func main() {
+	if filepath.Base(os.Args[0]) == "trivy" {
+		trivy(os.Args[1:])
+		return
+	}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch name {
@@ -84,6 +89,31 @@ func aws(args []string) {
 	var data any
 	if operation == "sts get-caller-identity" {
 		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"}
+	} else if op := lookup(operation); op != nil {
+		given := map[string][]string{}
+		if !op.Unpaged {
+			n := len(flags) - 4
+			if n < 0 || !slices.Equal(flags[n:], []string{"--max-items", "10000", "--page-size", "100"}) {
+				fail(252, "unexpected paging")
+			}
+			flags = flags[:n]
+		}
+		flags = flags[:max(0, len(flags)-len(op.Extra))]
+		if len(flags) != 2*len(op.Given) {
+			fail(252, "unexpected arguments")
+		}
+		for i, name := range op.Given {
+			if flags[2*i] != name {
+				fail(252, "unexpected arguments")
+			}
+			given[name] = flags[2*i+1 : 2*i+2]
+		}
+		if data = fixture.Answer(account, operation, given); operation == "eks describe-addon-versions" && given["--kubernetes-version"][0] == "" {
+			fail(252, "no version")
+		}
+		if missing, ok := data.(fixture.Missing); ok {
+			fail(254, "aws: [ERROR]: An error occurred ("+missing.Code+") when calling the operation: "+fixture.Secret)
+		}
 	} else {
 		expected, native, paged, known := expect(operation, account)
 		given := map[string][]string{}
@@ -142,6 +172,15 @@ func expect(operation string, account fixture.Account) (fixed []string, native, 
 	return nil, false, false, false
 }
 
+func lookup(operation string) *catalog.Op {
+	for i := range catalog.Lookups {
+		if catalog.Lookups[i].Name() == operation {
+			return &catalog.Lookups[i]
+		}
+	}
+	return nil
+}
+
 func step(operation string) *catalog.Step {
 	for i := range catalog.Ops {
 		for j := range catalog.Ops[i].Steps {
@@ -180,7 +219,7 @@ func parents(flags []string, operation string, out map[string][]string) bool {
 		if len(op.Public) > 0 && slices.Equal(out[op.Public[0]], op.Public[1:]) {
 			want++
 		}
-	} else if operation == "ecs list-services" || operation == "eks list-nodegroups" || operation == "eks list-pod-identity-associations" {
+	} else if operation == "ecs list-services" || operation == "eks list-nodegroups" || operation == "eks list-addons" || operation == "eks list-insights" || operation == "eks list-pod-identity-associations" {
 		want = 1
 	}
 	return len(out) == want && !slices.ContainsFunc(slices.Collect(maps.Values(out)), func(v []string) bool { return len(v) == 0 })
@@ -228,6 +267,43 @@ func kubectl(args []string) {
 		token = strconv.Itoa(next)
 	}
 	os.Stdout.Write(fixture.Encode(resource, page, token))
+}
+
+// trivy answers for the synthetic registries. It refuses a call that could
+// read the settings of the user or sign in with a profile nobody named.
+func trivy(args []string) {
+	if dir, _ := os.Getwd(); dir != "/" {
+		fail(3, "a .trivyignore here would hide findings")
+	}
+	for _, kv := range os.Environ() {
+		name, value, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "TRIVY_") || strings.HasPrefix(name, "DOCKER_") || name == "AWS_SECRET_ACCESS_KEY" || strings.Contains(value, fixture.Secret) {
+			fail(3, "unexpected environment variable "+name)
+		}
+	}
+	switch {
+	case slices.Equal(args, []string{"version", "--format", "json"}):
+		print(map[string]any{"Version": "0.77.0", "VulnerabilityDB": map[string]any{"Version": 2, "UpdatedAt": time.Now().UTC()}})
+		return
+	case slices.Equal(args, []string{"image", "--download-db-only", "--quiet", "--skip-version-check", "--disable-telemetry"}):
+		return
+	}
+	fixed := []string{"image", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update"}
+	if len(args) != 12 || !slices.Equal(args[:5], fixed) || !slices.Equal(args[6:9], []string{"--quiet", "--skip-version-check", "--disable-telemetry"}) || args[10] != "--" {
+		fail(1, "Fatal error unexpected arguments")
+	}
+	private := strings.HasPrefix(args[11], fixture.Registry)
+	if private && os.Getenv("AWS_PROFILE") == "" && os.Getenv("AWS_CONFIG_FILE") == os.DevNull {
+		fail(1, "FATAL Fatal error remote error: GET https://"+fixture.Secret+": unexpected status code 401 Unauthorized: Not Authorized")
+	}
+	if (os.Getenv("AWS_PROFILE") == "lab") != private || (os.Getenv("AWS_CONFIG_FILE") == os.DevNull) == private {
+		fail(1, "Fatal error signed in with the wrong profile")
+	}
+	data, message := fixture.Scan(args[11], strings.TrimPrefix(args[9], "--platform="), args[5] == "--list-all-pkgs=true")
+	if message != "" {
+		fail(1, "FATAL Fatal error "+message)
+	}
+	print(data)
 }
 
 var statement = regexp.MustCompile(`^SELECT (.+) FROM "([a-z0-9_]+)"\.([a-z0-9_]+) WHERE (.+) ORDER BY ([a-z_]+) LIMIT ([0-9]+)$`)

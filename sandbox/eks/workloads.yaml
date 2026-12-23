@@ -1,0 +1,59 @@
+# What the EKS estate runs. The service is open to everyone, and nothing
+# listens behind it: these images only wait. They come from the registry of
+# EKS in us-east-1, which a node without internet access can reach. Replace
+# ACCOUNT and TAGS, as in ../README.md.
+apiVersion: v1
+kind: Namespace
+metadata: { name: shop }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: web, namespace: shop } # gets its role from EKS Pod Identity
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker
+  namespace: shop
+  annotations: { eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT:role/bornage-eks-pod-annotated" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web, namespace: shop }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      serviceAccountName: web
+      containers:
+        - name: web
+          image: 602401143452.dkr.ecr.us-east-1.amazonaws.com/eks/pause:3.5
+          resources: { limits: { memory: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: worker, namespace: shop }
+spec:
+  selector: { matchLabels: { app: worker } }
+  template:
+    metadata: { labels: { app: worker } }
+    spec:
+      serviceAccountName: worker
+      hostPID: true
+      containers:
+        - name: worker
+          image: 602401143452.dkr.ecr.us-east-1.amazonaws.com/eks/pause:3.10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: shop
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: "TAGS"
+spec:
+  type: LoadBalancer
+  selector: { app: web }
+  ports: [{ port: 8443, targetPort: 8443 }]

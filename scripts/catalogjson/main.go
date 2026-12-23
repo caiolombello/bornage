@@ -15,8 +15,13 @@ func main() {
 		Projection string
 	}
 	var out []entry
-	for i := range catalog.Ops {
-		op := &catalog.Ops[i]
+	for i := range len(catalog.Ops) + len(catalog.Lookups) {
+		var op *catalog.Op
+		if i < len(catalog.Ops) {
+			op = &catalog.Ops[i]
+		} else {
+			op = &catalog.Lookups[i-len(catalog.Ops)]
+		}
 		fields, _ := op.Select([]string{"*"}, false)
 		out = append(out, entry{*op, engine.Projection(op, fields)})
 	}
