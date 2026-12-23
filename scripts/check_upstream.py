@@ -20,7 +20,7 @@ COMMON = {"account_id", "region"}
 MODELS = {"s3api": "s3"}  # AWS CLI service names that are not the model name
 ACTIONS = {"s3 ListBuckets": "ListAllMyBuckets", "s3 GetPublicAccessBlock": "GetBucketPublicAccessBlock",
            "s3control GetPublicAccessBlock": "GetAccountPublicAccessBlock"}  # IAM actions not named after the operation
-WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "CidrIpv6": "::/0", "DestinationCidrBlock": "0.0.0.0/0", "RequesterId": "amazon-elb",
+WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "CidrIpv6": "::/0", "DestinationCidrBlock": "0.0.0.0/0", "Description": "ELB net/x/1",
          "ImageOwnerAlias": "amazon", "AttributeName": "restore"}
 # Members that hold more than one kind of value. The fields only need to match one.
 VARIANTS = [{"GatewayId": "igw-x", "URI": "http://acs.amazonaws.com/groups/global/AllUsers"},

@@ -58,7 +58,7 @@ provider "aws" {
   region              = var.region
   allowed_account_ids = [var.account]
   default_tags {
-    tags = merge({ project = "bornage-sandbox", ephemeral = "true" }, var.tags)
+    tags = merge({ sandbox = "bornage", ephemeral = "true" }, var.tags)
   }
 }
 
@@ -164,6 +164,18 @@ resource "aws_security_group" "closed" {
   }
 }
 
+# Some organizations require tags on the interface that comes with an instance.
+resource "aws_launch_template" "this" {
+  name = local.name
+  dynamic "tag_specifications" {
+    for_each = ["instance", "network-interface", "volume"]
+    content {
+      resource_type = tag_specifications.value
+      tags          = merge({ sandbox = "bornage" }, var.tags)
+    }
+  }
+}
+
 resource "aws_instance" "this" {
   for_each = {
     open    = { subnet = 0, group = aws_security_group.open.id, public = true }
@@ -177,6 +189,10 @@ resource "aws_instance" "this" {
   associate_public_ip_address = each.value.public
   ipv6_address_count          = 1
   iam_instance_profile        = var.instance_profile
+  launch_template {
+    id      = aws_launch_template.this.id
+    version = aws_launch_template.this.latest_version
+  }
   metadata_options {
     http_tokens = "required"
   }

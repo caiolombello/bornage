@@ -145,18 +145,20 @@ func Response(a Account, operation string) any {
 		interfaces := list{}
 		face := func(name, kind, subnet, group string, attachment obj) {
 			address := obj{"PrivateIpAddress": "10.20.9.10", "Primary": true}
-			requester := any(nil)
+			requester, about := any(nil), Secret // AWS names the owner only in the description
 			switch name {
 			case "bastion":
 				address["Association"] = obj{"PublicIp": "203.0.113.11", "IpOwnerId": a.ID}
 			case "egress":
 				address["Association"] = obj{"PublicIp": "203.0.113.10", "IpOwnerId": a.ID}
 			case "storefront":
-				address["Association"], requester = obj{"PublicIp": "203.0.113.20", "IpOwnerId": "amazon-elb"}, "amazon-elb"
+				address["Association"], requester, about = obj{"PublicIp": "203.0.113.20", "IpOwnerId": "amazon-elb"}, "222222222222", "ELB net/storefront/0123456789abcdef"
+			case "orders":
+				requester, about = "222222222222", "RDSNetworkInterface"
 			case "receipts":
 				requester = Secret
 			}
-			interfaces = append(interfaces, obj{"PrivateIpAddresses": list{address}, "RequesterId": requester, "NetworkInterfaceId": id("eni-", name), "Status": "in-use", "InterfaceType": kind, "Description": Secret,
+			interfaces = append(interfaces, obj{"PrivateIpAddresses": list{address}, "RequesterId": requester, "RequesterManaged": requester != nil, "NetworkInterfaceId": id("eni-", name), "Status": "in-use", "InterfaceType": kind, "Description": about,
 				"PrivateIpAddress": "10.20.9.10", "OwnerId": a.ID, "SubnetId": id("subnet-", subnet), "VpcId": vpc, "Groups": sg(group), "Attachment": attachment})
 		}
 		for _, h := range hosts {

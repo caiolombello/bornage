@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 2026-12-23
+
+- `bornage exposed` lists what is open to the internet or to every AWS account: buckets, EBS and RDS snapshots, images, instances and other public addresses, databases, load balancers, function URLs, EKS endpoints and security groups. It joins the open rule with the public address and the route, and [names what it could not judge](docs/adr/0007-exposed.md)
+- With an IAM Access Analyzer in the account, `exposed` also lists queues, topics, keys, secrets and other resources whose policy AWS found to be public
+- Thirteen more operations, among them EBS snapshots, images, the publisher of each instance's image and the S3 public access settings
+- Instances report `imds_v1`. Security groups report `world_open_ports` and `world_open_ports_ipv6`. Interfaces report `public_ips`, `ipv6_addresses` and `managed_by`. Databases report `port`
+- An EKS endpoint open to `::/0` counts as open to the world
+- `bornage snapshot` leaves out operations with a call per bucket, function or database snapshot unless you name them
+- The MCP server has a `bornage_exposed` tool, and `bornage policy --exposed` prints what the command needs
+- `bornage policy` needs to be applied again: it holds fifteen new actions
+
 ## 0.4.0 2026-12-23
 
 - Six more operations: load balancer listeners, ECS clusters and services, EKS clusters and node groups, and S3 buckets of the target's Region. [Some read in steps](docs/adr/0004-read-in-steps.md)

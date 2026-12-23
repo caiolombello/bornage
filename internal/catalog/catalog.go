@@ -316,7 +316,7 @@ var Ops = []Op{
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
 			{Name: "public_ips", Path: "PrivateIpAddresses[].Association.PublicIp", Kind: IP, List: true},
 			{Name: "ipv6_addresses", Path: "Ipv6Addresses[].Ipv6Address", Kind: IP, List: true},
-			{Name: "managed_by", Path: "[RequesterId][?@] | [?starts_with(@,'amazon-')] | [0]", Kind: Slug},
+			{Name: "managed_by", Path: "RequesterManaged && (starts_with(not_null(Description,''),'ELB ') && 'amazon-elb' || Description=='RDSNetworkInterface' && 'amazon-rds' || ([RequesterId][?@] | [?starts_with(@,'amazon-')] | [0])) || null", Kind: Slug},
 			{Name: "attached_instance_id", Path: "Attachment.InstanceId", SQL: "attached_instance_id", Kind: ID, Ref: "instance"},
 			{Name: "security_group_ids", Path: "Groups[].GroupId", Kind: ID, List: true, Ref: "security_group"},
 		},

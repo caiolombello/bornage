@@ -49,7 +49,7 @@ func TestCatalogIsReadOnlyAndConsistent(t *testing.T) {
 			if f.SQL != "" && op.Table == "" {
 				t.Errorf("%s.%s: SQL without a table", op.Name(), f.Name)
 			}
-			if regexp.MustCompile(`(?i)environ|user_?data|master|password|secret|token|description|policy`).MatchString(f.Name+f.Path+f.SQL) && f.Kind != Bool { // yes or no holds no secret
+			if regexp.MustCompile(`(?i)environ|user_?data|master|password|secret|token|description|policy`).MatchString(f.Name+f.Path+f.SQL) && f.Kind != Bool && f.Name != "managed_by" { // yes or no holds no secret, and TestManagedBy covers the other
 				t.Errorf("%s.%s: sensitive field", op.Name(), f.Name)
 			}
 		}
@@ -223,6 +223,35 @@ func TestPolicyCoversEveryStep(t *testing.T) {
 	for _, action := range []string{"ecs:DescribeServices", "ecs:ListClusters", "ecs:ListServices"} {
 		if err != nil || !strings.Contains(string(data), action) {
 			t.Error(action, "missing", err)
+		}
+	}
+}
+
+// AWS puts an account ID in RequesterId and names the owner only in the
+// description. The text itself must never come out.
+func TestManagedBy(t *testing.T) {
+	var path string
+	op := Find("ec2 describe-network-interfaces")
+	for _, f := range op.Fields {
+		if f.Name == "managed_by" {
+			path = f.Path
+		}
+	}
+	for face, want := range map[string]any{
+		`{"RequesterManaged":true,"RequesterId":"222222222222","Description":"ELB net/hunter2/1"}`:   "amazon-elb",
+		`{"RequesterManaged":true,"RequesterId":"222222222222","Description":"RDSNetworkInterface"}`: "amazon-rds",
+		`{"RequesterManaged":true,"RequesterId":"amazon-elasticache","Description":"hunter2"}`:       "amazon-elasticache",
+		`{"RequesterManaged":true,"RequesterId":"222222222222","Description":"hunter2"}`:             nil,
+		`{"RequesterManaged":true,"RequesterId":"222222222222"}`:                                     nil,
+		`{"RequesterManaged":false,"Description":"ELB net/mine/1"}`:                                  nil,
+		`{"Description":"RDSNetworkInterface"}`:                                                      nil,
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(face), &v); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := jmespath.Search(path, v); err != nil || got != want {
+			t.Errorf("%s: got %v %v, want %v", face, got, err, want)
 		}
 	}
 }

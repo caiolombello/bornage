@@ -114,6 +114,7 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		{0, []string{"trace", "-t", "lab-east", "orders"}}, {1, []string{"trace", "-t", "denied", "orders"}},
 		{0, []string{"trace", "-t", "lab-east", "vpc-2eaab44b18419b310", "--depth", "2"}}, {0, []string{"trace", "-t", "lab-east", "orders", "--type", "subnet"}},
 		{0, []string{"unused", "-g", "sandbox"}}, {1, []string{"unused", "-t", "denied"}}, {1, []string{"unused", "-t", "expired", "-t", "lab-east", "volume"}},
+		{0, []string{"exposed", "-g", "sandbox"}}, {1, []string{"exposed", "-t", "denied"}}, {0, []string{"exposed", "-t", "lab-east", "bucket", "security_group"}},
 		{0, []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after<2026-04-30", "-w", "type!=PRIVATE"}},
 	} {
 		for i, arg := range tc.args {

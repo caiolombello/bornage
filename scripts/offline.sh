@@ -36,3 +36,4 @@ show aws -t lab-east rds describe-db-instances --fields engine,publicly_accessib
 show query -t lab-east "select volume_id, size from aws_ebs_volume where state = 'available' limit 3"
 show trace -t lab-east sg-26709591c03e9cd19
 show unused -t lab-east
+show exposed -t lab-east

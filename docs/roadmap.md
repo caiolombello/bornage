@@ -16,7 +16,7 @@ On 2026-12-22 the operations with a Steampipe table also matched through Steampi
 
 ## Not planned
 
-Commands that change AWS, a way to read every account at once, and compliance rules. [Powerpipe does those](adr/0006-neighbours.md).
+Commands that change AWS, a way to read every account at once, and compliance rules, scores or IAM analysis. [Other tools do those well](adr/0007-exposed.md).
 
 ## Known limits
 
@@ -24,8 +24,9 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 - Filters on the AWS CLI path run after the read. They reduce output, not API calls.
 - An early target can use the whole record budget. Later targets still show their counts.
 - CloudWatch covers metric alarms only, not composite or log alarms.
-- An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, clusters or batches.
-- S3 shows bucket names, dates and Regions, not their settings. ECS task definitions are not read.
+- An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, clusters, buckets, functions, database snapshots or batches.
+- S3 shows whether a bucket is public, not its encryption, versioning or the policy itself. ECS task definitions are not read.
+- `exposed` does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
 - Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
 - `unused` does not see launch templates.
