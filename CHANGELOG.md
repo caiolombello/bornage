@@ -12,7 +12,7 @@
 - The MCP server names the Region of each target when a client connects, and has a `bornage_unused` tool
 - Eight AWS CLI processes at a time instead of four, which makes a live `trace` about 30% faster
 - Downloads are now reproducible down to the archive
-- [Agent evaluation](docs/agent-evaluation.md) repeated with 24 questions, over MCP too, and against 0.2.0. A shorter agent skill that tells the agent to stay on its target
+- [Agent evaluation](docs/agent-evaluation.md) repeated with 24 questions, over MCP too, and against 0.2.0. The agent skill covers the new commands and tells the agent to stay on its target
 
 ## 0.2.0 2026-12-22
 

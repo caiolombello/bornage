@@ -2,7 +2,7 @@
 
 Two Claude models answered the same questions about one live AWS account, with the plain AWS CLI and with bornage. This page reports every question that was run, including the ones bornage lost.
 
-**Short answer.** Over all 24 questions the two were right equally often, but not on the same ones. bornage prevented a wrong answer about certificates that both models gave with the AWS CLI. It could not answer a question about something it does not read. On harder questions bornage cost the larger model about a fifth less, on simple ones the AWS CLI was cheaper.
+**Short answer.** Over all 24 questions both models together were right 138 of 144 times with the AWS CLI and 137 of 144 with bornage, but not on the same questions. bornage prevented a wrong answer about certificates that both models gave with the AWS CLI. It could not answer a question about something it does not read. On harder questions bornage cost the larger model about a fifth less, on simple ones the AWS CLI was cheaper.
 
 ## bornage 0.3.0, on 2026-12-23
 
