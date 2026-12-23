@@ -110,7 +110,19 @@ func fill(projection, rows string, more bool) []byte {
 
 func exposedIn(t *testing.T, s estate, types ...string) report.Result {
 	t.Helper()
-	e := setup(t, s.run)
+	allowed := map[string]bool{} // what `bornage policy --exposed` covers
+	for _, op := range ExposedOperations() {
+		allowed[op.Name()] = true
+		for _, step := range op.Steps {
+			allowed[op.Service+" "+step.Command] = true
+		}
+	}
+	e := setup(t, func(ctx context.Context, bin string, a ...string) ([]byte, string) {
+		if at := slices.Index(a, "--no-cli-auto-prompt") + 1; !slices.Contains(a, "sts") && !allowed[a[at]+" "+a[at+1]] {
+			t.Errorf("%s %s is not in the policy", a[at], a[at+1])
+		}
+		return s.run(ctx, bin, a...)
+	})
 	rep, err := e.Exposed(t.Context(), pick(t, e, "lab-east"), types)
 	if err != nil || rep.Results[0].Error != nil {
 		t.Fatal(err, code(rep.Results[0]))

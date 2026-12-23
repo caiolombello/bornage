@@ -8,6 +8,10 @@ The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left
 - **A Region outside the default partition**, such as GovCloud or China. The patterns accept those ARNs, but no live answer has been read.
 - **Use by someone other than the author.** If you try it, [tell how it went](https://github.com/caiolombello/bornage/issues), including what did not work.
 
+## Under consideration
+
+- **Old access keys.** `iam list-access-keys` shows their age, one call per user. IAM belongs to the whole account while a target is one Region, so several targets would repeat the same answer. The account used for the live checks has no IAM users to compare with.
+
 ## Checked so far
 
 On 2026-12-23 all thirty-eight operations returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer, a database with a snapshot, instances, an image, a function URL, buckets and an access analyzer. The certificate, listener, ECS and EKS reads were compared earlier that day, when the sandbox held those.
@@ -18,7 +22,7 @@ On 2026-12-22 the operations with a Steampipe table also matched through Steampi
 
 ## Not planned
 
-Commands that change AWS, a way to read every account at once, and compliance rules, scores or IAM analysis. [Other tools do those well](adr/0007-exposed.md).
+Commands that change AWS, a way to read every account at once, and compliance rules, scores or the analysis of IAM permissions. [Other tools do those well](adr/0007-exposed.md).
 
 ## Known limits
 
@@ -28,7 +32,7 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 - CloudWatch covers metric alarms only, not composite or log alarms.
 - An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, clusters, buckets, functions, database snapshots or batches.
 - S3 shows whether a bucket is public, not its encryption, versioning or the policy itself. ECS task definitions are not read.
-- `exposed` does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
+- `exposed` does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. It does not judge managed prefix lists or ranges a little smaller than the whole internet, such as `0.0.0.0/1`. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
 - Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
 - `unused` does not see launch templates.

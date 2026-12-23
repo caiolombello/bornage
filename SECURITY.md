@@ -12,7 +12,7 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 
 | Risk | Control |
 | --- | --- |
-| Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations, and four that read whether something is public. Unknown operations stop before any process starts |
+| Changing AWS or reading secrets | A fixed [catalog](internal/catalog/catalog.go) of describe and list operations, and five that read whether something is public. Unknown operations stop before any process starts |
 | Reading the wrong account | Explicit targets only. On the AWS CLI path, STS must return the configured account and role before anything else is read |
 | Flag, shell or SQL injection | Fixed argument lists and no shell. Where one AWS answer feeds the next call, each value must match an ARN or name pattern. SQL is parsed into catalog fields and typed values, then written again. No caller text is forwarded |
 | Leaking fields | Only declared fields are requested, and each value is validated. Environment variables, user data, ECS task definitions, descriptions, database user names and tags other than `Name` are never requested as output. AWS still sends full responses to the AWS CLI process, which drops these fields before bornage reads them |

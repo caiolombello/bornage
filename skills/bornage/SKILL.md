@@ -14,6 +14,7 @@ If you were given a target, read only that one and start with the question. Othe
 - What uses it, and how it reaches the internet: `bornage trace -t TARGET sg-0123456789abcdef0`. Add `--depth 1` for direct users, `--type instance` for all of one type
 - What is unused: `bornage unused -t TARGET`, or name types: `bornage unused -t TARGET volume elastic_ip`
 - What is public or open to the internet: `bornage exposed -t TARGET`, or name types: `bornage exposed -t TARGET bucket security_group`
+- Weak settings: `bornage aws -t TARGET ec2 describe-instances --where 'imds_v1=true'`, `ec2 describe-volumes --where 'encrypted=false'`, and for images from a publisher AWS does not name `ec2 describe-instance-image-metadata --where 'image_public=true' --where 'image_owner_alias='`
 - What changed: `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET`
 
 Put each `--where` in single quotes: `'subnet_ids=ID'` equal, or a list that contains it. `'state!=in-use'` the opposite. `'instance_id='` not set. `'not_after<2027-01-31'`, `'size>=100'` for dates and numbers.
