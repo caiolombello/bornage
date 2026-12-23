@@ -203,7 +203,8 @@ func TestRegistryAboutOne(t *testing.T) {
 		"basic, old, has others":    {estate{"shop/web": old, imageFindings + " " + a: reply("2026-09-04")}, "CVE-2026-2", 0, "scan_old 1"},
 		"basic, old, still has it":  {estate{"shop/web": old, imageFindings + " " + a: reply("2026-09-04")}, about, 1, ""},
 		"basic, findings denied":    {estate{"shop/web": basic, imageFindings + " " + a: "!access_denied"}, about, 0, "access_denied 1"},
-		"only Inspector names it":   {estate{"shop/web": "", listFindings: has}, about, 1, ""},
+		"deleted, says ECR":         {estate{"shop/web": "", listCoverage: active, imageCounts: some, listFindings: has}, about, 0, ""},
+		"ECR stops early":           {estate{"shop/web": "+", listCoverage: active, imageCounts: some, listFindings: has}, about, 1, ""},
 		"nobody lists repositories": {estate{listRepositories: "!access_denied", listCoverage: active, imageCounts: some, listFindings: has}, about, 1, ""},
 	} {
 		if _, own := c.s["shop/web"]; !own {
@@ -219,7 +220,7 @@ func TestRegistryAboutOne(t *testing.T) {
 		if !strings.Contains(res.Note, c.why) || (c.why != "") != strings.Contains(res.Note, "not verified") {
 			t.Errorf("%s: %s", name, res.Note)
 		}
-		if unknown := c.why != "" || c.s[listRepositories] != shopWeb; unknown != (len(res.NotChecked) > 0) {
+		if unknown := c.why != "" || c.s[listRepositories] != shopWeb || c.s["shop/web"] == "+"; unknown != (len(res.NotChecked) > 0) {
 			t.Error(name, res.NotChecked)
 		}
 	}

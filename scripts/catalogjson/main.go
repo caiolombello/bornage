@@ -13,6 +13,7 @@ func main() {
 	type entry struct {
 		catalog.Op
 		Projection string
+		Lookup     bool // not a command of its own
 	}
 	var out []entry
 	for i := range len(catalog.Ops) + len(catalog.Lookups) {
@@ -23,7 +24,7 @@ func main() {
 			op = &catalog.Lookups[i-len(catalog.Ops)]
 		}
 		fields, _ := op.Select([]string{"*"}, false)
-		out = append(out, entry{*op, engine.Projection(op, fields)})
+		out = append(out, entry{*op, engine.Projection(op, fields), i >= len(catalog.Ops)})
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		os.Exit(1)

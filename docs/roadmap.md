@@ -36,7 +36,15 @@ A [temporary EKS cluster](../sandbox/eks/main.tf) with one node followed the sam
 - `outdated` listed the one add-on that was installed behind the default, and the problem that EKS reported about it while it had no replica. All seven insights passed, so one that warns has only been tested with synthetic data.
 - `--scan` examined the images of the EKS add-ons, which showed that it could not sign in to their registry before. Three images without any package stayed `not_verified`.
 
-The account has no image in ECR of its own. So Amazon Inspector, basic scanning and images for several platforms in ECR have only been tested with synthetic data and with the real AWS CLI against the fake AWS. The load balancers that the AWS Load Balancer Controller makes, Gateways in front of AWS, managed node groups and Fargate have not been checked in a real cluster.
+The load balancers that the AWS Load Balancer Controller makes, Gateways in front of AWS, managed node groups and Fargate have not been checked in a real cluster.
+
+Version 0.10.0 added four AWS operations and the lists of Amazon Inspector. All fifty-two operations matched the raw answers in both Regions, with an administrator role. The new names in the policy were checked against the AWS service reference, not by running with that policy alone.
+
+- A [temporary ECR repository](../sandbox/registry/main.tf) held an old public image for four platforms, and one at a time a current Alpine and `hello-world`. Amazon Inspector scanned them. The counts of `vulnerable` for each of the five images with findings were the same as a separate count of the 732 raw findings, and so were the packages and fixes for 25 of the 250 names of vulnerabilities.
+- It showed three things that the synthetic data had wrong or lacked: Inspector lists nothing for an image it cannot read, it goes on naming an image that was deleted, and the images of a list have no tag.
+- `--scan` signed in to that registry with the profile of the target.
+- The account has VPC Block Public Access turned on. `trace` said that it stops the route of a public subnet. Nothing was open behind it, so what `exposed` leaves out, exclusions and the mode for incoming traffic only have only been tested with synthetic data.
+- Basic scanning in ECR has not been checked live. It is a setting for the whole account, and this account uses Inspector.
 
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
@@ -47,7 +55,7 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 ## Known limits
 
 - In a cluster, `exposed` does not see ports that a pod opens directly on its node, network policies of Cilium or Calico, admission controllers, or firewalls outside AWS. Only the Gateway API kinds `Gateway` and `HTTPRoute` are read, not those of a service mesh.
-- `vulnerable` covers images in clusters, not those of ECS, Lambda or instances. It lists what runs, not every image in a registry. ECR is asked about 100 images at most.
+- `vulnerable` covers images in clusters, not those of ECS, Lambda or instances. With a target it covers the private ECR registry of one Region, up to 100 repositories and 10,000 images. Inspector often lists nothing for a good image, which stays `not_verified` until `--scan`. Images are asked about one by one in clusters and with basic scanning, 100 at most, and 20 for one name in a registry.
 - `outdated` sees add-ons that EKS manages, not what was installed by hand or with Helm.
 - `cluster_access` looks at full access and at Secrets. The right to create pods or to impersonate someone can lead to the same.
 - `snapshot`, `diff` and `exposed --save` work on targets, not on clusters.

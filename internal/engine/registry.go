@@ -231,9 +231,12 @@ var (
 	attached = regexp.MustCompile(`^sha256-[0-9a-f]{64}(\.[a-z]+)?$`)
 )
 
-// collect lists the images. ECR names them, and Inspector adds those of
-// repositories beyond the limit of calls.
+// collect lists the images. ECR names them, and Inspector adds those that the
+// limit of calls or a missing permission left out. When nothing was left out,
+// an image that only Inspector names has been deleted: it goes on calling those
+// active for a while.
 func (r *registry) collect() {
+	all := r.complete(listImages)
 	r.at, r.basic = map[place]*usedImage{}, map[place]report.Record{}
 	left := map[place]bool{}
 	for _, row := range r.rows[listImages] {
@@ -258,7 +261,7 @@ func (r *registry) collect() {
 		}
 		i := r.at[p]
 		if i == nil {
-			if text(row, "status") != "ACTIVE" {
+			if all || text(row, "status") != "ACTIVE" {
 				continue // perhaps not an image at all, and counted as not read
 			}
 			i = r.add(p)
@@ -267,7 +270,7 @@ func (r *registry) collect() {
 		i.kept.inUse = row.Get("in_use_count")
 	}
 	for _, row := range r.rows[listFindings] {
-		if p, ok := located(row); ok && r.at[p] == nil {
+		if p, ok := located(row); ok && r.at[p] == nil && !all {
 			r.add(p).kept.pushed = text(row, "pushed_at")
 		}
 	}

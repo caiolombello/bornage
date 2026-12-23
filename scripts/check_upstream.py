@@ -39,7 +39,7 @@ def sample(shape, name="", depth=0):
     if shape.type_name == "list":
         return [sample(shape.member, name, depth + 1)]
     if shape.type_name == "map":
-        return {"k": sample(shape.value, name, depth + 1)}
+        return {k: sample(shape.value, name, depth + 1) for k in getattr(shape.key, "enum", None) or ["k"]}
     return {"boolean": True, "integer": 1, "long": 1, "double": 1.5, "float": 1.5}.get(
         shape.type_name, WORLD.get(name, "x"))
 
@@ -115,7 +115,7 @@ def main():
             errors.append(f"{label}: Unpaged does not match the API")
         elif op["Unpaged"]:
             token = next((m for m in operation.output_shape.members if m.lower() == "nexttoken"), None)
-            if token and op["More"] != token + "!=`null`":
+            if token and (op["More"] or "NextToken!=`null`") != token + "!=`null`":
                 errors.append(f"{label}: More does not notice {token}")
         elif "limit_key" not in pages or (op["Group"] or op["Items"]).split("[]")[0] not in ([result] if isinstance(result, str) else result):
             errors.append(f"{label}: --max-items or --page-size does not apply to the projected list")
@@ -137,7 +137,7 @@ def main():
         for part in [] if name == "@" else name.split("."):
             top = top.members[part.removesuffix("[]")]
             top = top.member if part.endswith("[]") else top
-        top = top if op["Items"].startswith("[") else top.member  # one item, not a list
+        top = top if op["Items"].startswith("[") else getattr(top, "member", top)  # one item, not a list
         item = top.members[op["Items"]].member if op["Group"] else top
         for field in op["Fields"]:
             if field["Arg"]:

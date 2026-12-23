@@ -145,12 +145,23 @@ bornage vulnerable -c platform CVE-2025-30204
 
 ### Known vulnerabilities
 
-`vulnerable` uses what is already there: the reports of the [Trivy Operator](https://github.com/aquasecurity/trivy-operator) in the cluster, and Amazon Inspector or basic scanning for images in the Amazon ECR of the linked target. `bornage policy --vulnerable` prints the permissions for ECR.
+With a cluster, `vulnerable` is about the images that run there. With a target, it is about every image in the Amazon ECR registry of that account and Region:
+
+```sh
+# Every image in the registry, the worst first
+bornage vulnerable -t lab-east
+
+# Which of them have this CVE, with their tags and the version that has the fix
+bornage vulnerable -t lab-east CVE-2025-30204
+```
+
+It uses what is already there: the reports of the [Trivy Operator](https://github.com/aquasecurity/trivy-operator) in the cluster, and Amazon Inspector or basic scanning for images in the Amazon ECR of the linked target. `bornage policy --vulnerable` prints the permissions for ECR and Inspector.
 
 With neither, or for what they did not cover, add `--scan`. It runs the [Trivy](https://trivy.dev) on your machine, 0.72 or later, and installs nothing in the cluster:
 
 ```sh
 bornage vulnerable -c platform --scan
+bornage vulnerable -t lab-east shop/web:3.1.0 --scan
 ```
 
 It downloads the images from their registries, and a database once a day, one to two gigabytes on disk. It takes up to five minutes. Run it again to go on, because Trivy remembers what it examined. For private registries, sign in first with `docker login`, or `podman login` on Linux. For Amazon ECR in the account and Region of the linked target, and for the images of EKS itself, its role needs [AmazonEC2ContainerRegistryPullOnly](https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html), which `bornage policy` never includes.
@@ -158,7 +169,7 @@ It downloads the images from their registries, and a database once a day, one to
 | `status` | Meaning |
 | --- | --- |
 | `vulnerable` | Known vulnerabilities, counted by severity. `fixable` counts the critical and high ones with a fix |
-| `none_known` | A recent, complete examination found nothing |
+| `none_known` | A recent, complete examination found nothing. An empty answer of Amazon Inspector is not enough, because it looks the same when Inspector recognized nothing |
 | `not_verified` | Nobody examined it, or the answer proves nothing. `why` tells the reason. It is not good news |
 
 [How the three sources are used, and what counts as proof](docs/adr/0011-known-vulnerabilities.md).
@@ -175,7 +186,7 @@ It downloads the images from their registries, and a database once a day, one to
 | `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Shows what the role of an instance or function allows. `--since` lists what changed, `--cluster` judges a cluster |
 | `bornage expiring [TYPE]...` | List certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended |
 | `bornage outdated [TYPE]...` | List what EKS warns about before an upgrade, and add-ons behind the default for the Kubernetes version |
-| `bornage vulnerable [IMAGE\|CVE]` | List the images that run in a cluster with their known vulnerabilities and fixes. `--scan` examines what nothing else did |
+| `bornage vulnerable [IMAGE\|CVE]` | List the images that run in a cluster, or that Amazon ECR keeps, with their known vulnerabilities and fixes. `--scan` examines what nothing else did |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
