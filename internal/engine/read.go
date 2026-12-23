@@ -27,6 +27,7 @@ type read struct {
 	sql    bool
 	lists  *lists            // shared between reads of one run, may be nil
 	only   func(string) bool // skips values of the last step, may be nil
+	given  []string          // the arguments that catalog.Op.Given names
 	parent string            // the only value of the first step to go on with, when set
 	public bool              // limits the list to what everyone may use, see catalog.Op.Public
 	// partial keeps what was read when AWS denies some of the calls, together

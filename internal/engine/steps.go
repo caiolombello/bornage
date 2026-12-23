@@ -26,7 +26,7 @@ type lists struct {
 // arguments runs the steps of an operation and returns the extra arguments of
 // each call to make. An operation without steps is one call without extras.
 func (e *Engine) arguments(ctx context.Context, t config.Target, r read) ([][]string, bool, string) {
-	calls, more := [][]string{nil}, false
+	calls, more := [][]string{r.given}, false
 	for i := range r.op.Steps {
 		step := &r.op.Steps[i]
 		values, cut, codes := make([][]string, len(calls)), make([]bool, len(calls)), make([]string, len(calls))

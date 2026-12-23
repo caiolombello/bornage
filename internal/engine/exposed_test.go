@@ -76,6 +76,15 @@ func (s estate) run(_ context.Context, _ string, a ...string) ([]byte, string) {
 	return fill(a[len(a)-1], more, cut), ""
 }
 
+func every() (out []*catalog.Op) {
+	for _, list := range [][]catalog.Op{catalog.Ops, catalog.Lookups} {
+		for i := range list {
+			out = append(out, &list[i])
+		}
+	}
+	return out
+}
+
 // fill adds a null for every projected field that a row does not set.
 func fill(projection, rows string, more bool) []byte {
 	var list []map[string]any
@@ -84,8 +93,8 @@ func fill(projection, rows string, more bool) []byte {
 	}
 	for i := range list {
 		row := map[string]any{"_owner": "111111111111"}
-		for i := range catalog.Ops {
-			if op := &catalog.Ops[i]; Projection(op, allFields(op)) == projection || Projection(op, graphFields(op)) == projection {
+		for _, op := range every() {
+			if Projection(op, allFields(op)) == projection || Projection(op, graphFields(op)) == projection {
 				for _, f := range op.Fields {
 					if f.Arg == "" {
 						row[f.Name] = nil

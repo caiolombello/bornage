@@ -285,14 +285,14 @@ func TestRegistryFindings(t *testing.T) {
 	}
 	basic := `,"basic":[{"id":"CVE-2026-1","severity":"HIGH","package":"libstdc++6","installed":"1:2~deb12u1"}]`
 	enhanced := func(status string) string {
-		return `,"enhanced":[{"id":"CVE-2026-1","severity":"HIGH","status":"` + status + `","packages":["@a/b|1.0||2.0","c|1|r|NotAvailable"]}]`
+		return `,"enhanced":[{"id":"CVE-2026-1","severity":"HIGH","status":"` + status + `","packages":["@a/b|1.0||2.0","c|1|r|NotAvailable"],"aliases":["GHSA-aaaa-bbbb-cccc"]}]`
 	}
 	for name, c := range map[string]struct {
 		first, manifest, second string // !code is a failure
 		want                    string
 	}{
 		"inspector":           {answer("ACTIVE", enhanced("ACTIVE")), "", "", "vulnerable 1 1 inspector digest -"},
-		"inspector clean":     {answer("ACTIVE", ""), "", "", "none_known 0 0 inspector digest -"},
+		"inspector, nothing":  {answer("ACTIVE", ""), "", "", "not_verified - - inspector digest unconfirmed"},
 		"closed":              {answer("ACTIVE", enhanced("CLOSED")), "", "", "none_known 0 0 inspector digest -"},
 		"basic":               {answer("COMPLETE", basic), "", "", "vulnerable 1 - ecr_basic digest -"},
 		"basic clean":         {answer("COMPLETE", ""), "", "", "none_known 0 - ecr_basic digest -"},
@@ -305,7 +305,7 @@ func TestRegistryFindings(t *testing.T) {
 		"another shape":       {`{"status":"ACTIVE"}`, "", "", "not_verified - - ecr digest invalid_response"},
 		"never scanned":       {"!not_scanned", "null", "", "not_verified - - ecr digest not_scanned"},
 		"several platforms":   {"!not_scanned", index, answer("ACTIVE", enhanced("ACTIVE")), "vulnerable 1 1 inspector digest -"},
-		"unsupported, a list": {answer("UNSUPPORTED_IMAGE", ""), index, answer("ACTIVE", ""), "none_known 0 0 inspector digest -"},
+		"unsupported, a list": {answer("UNSUPPORTED_IMAGE", ""), index, answer("ACTIVE", enhanced("SUPPRESSED")), "none_known 0 0 inspector digest -"},
 		"platform not listed": {"!not_scanned", strings.Replace(index, "amd64", "s390x", 1), "", "not_verified - - ecr digest multi_platform_unknown"},
 		"manifest denied":     {"!not_scanned", "!access_denied", "", "not_verified - - ecr digest multi_platform_unknown"},
 		"denied":              {"!access_denied", "", "", "not_verified - - ecr digest access_denied"},

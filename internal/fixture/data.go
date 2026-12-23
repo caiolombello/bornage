@@ -368,6 +368,14 @@ func Response(a Account, operation string) any {
 		return obj{"VpcBlockPublicAccessOptions": obj{"AwsAccountId": a.ID, "AwsRegion": a.Region, "State": "default-state", "InternetGatewayBlockMode": "off", "ManagedBy": "account", "ExclusionsAllowed": "allowed", "Reason": Secret, "LastUpdateTimestamp": stamp(0)}}
 	case "ec2 describe-vpc-block-public-access-exclusions":
 		return obj{"VpcBlockPublicAccessExclusions": list{obj{"ExclusionId": "vpcbpa-exclude-0123456789abcdef0", "InternetGatewayExclusionMode": "allow-bidirectional", "ResourceArn": arn("ec2", "vpc/"+vpc), "State": "create-complete", "Reason": Secret, "CreationTimestamp": stamp(0)}}}
+	case "ecr describe-repositories":
+		return repositories(a)
+	case "ecr describe-images":
+		return stored(a)
+	case "inspector2 list-coverage":
+		return coverage(a)
+	case "inspector2 list-finding-aggregations":
+		return findingCounts(a)
 	case "lambda list-function-url-configs":
 		url := func(name, auth string) obj {
 			return obj{"FunctionUrl": Secret, "FunctionArn": arn("lambda", "function:"+name), "AuthType": auth, "CreationTime": "2026-02-11T12:00:00.000Z", "InvokeMode": "BUFFERED"}
@@ -502,7 +510,17 @@ func Answer(a Account, operation string, flags map[string][]string) any {
 	case operation == "ecr describe-image-scan-findings":
 		return scanFindings(a, flags["--repository-name"][0], strings.TrimPrefix(flags["--image-id"][0], "imageDigest="))
 	case operation == "ecr batch-get-image":
-		return imageIndex(flags["--repository-name"][0], strings.TrimPrefix(flags["--image-ids"][0], "imageDigest="))
+		return imageIndex(flags["--repository-name"][0], flags["--image-ids"])
+	case operation == "ecr describe-images":
+		kept := list{}
+		for _, image := range stored(a)["imageDetails"].(list) {
+			if image.(obj)["repositoryName"] == flags["--repository-name"][0] {
+				kept = append(kept, image)
+			}
+		}
+		return obj{"imageDetails": kept}
+	case operation == "inspector2 list-findings":
+		return findingsNamed(a, flags["--filter-criteria"][0])
 	case strings.HasPrefix(operation, "rds describe-db-") && strings.HasSuffix(operation, "-snapshot-attributes"):
 		for _, names := range flags {
 			return Response(a, operation).(map[string]any)[names[0]]

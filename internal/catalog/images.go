@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -117,7 +118,14 @@ func (i Image) FromEKS() bool {
 }
 
 // Vulnerability is one known vulnerability in one package of an image.
-type Vulnerability struct{ ID, Severity, Package, Installed, Fixed string }
+type Vulnerability struct {
+	ID, Severity, Package, Installed, Fixed string
+	// Aliases are other names of the same one, such as GHSA next to CVE.
+	Aliases []string
+}
+
+// Is tells whether a name means this vulnerability.
+func (v Vulnerability) Is(id string) bool { return v.ID == id || slices.Contains(v.Aliases, id) }
 
 // Severities are ordered from worst to least known.
 var Severities = []string{"critical", "high", "medium", "low", "unknown"}
@@ -140,6 +148,13 @@ func (v Vulnerability) Clean() Vulnerability {
 		}
 	}
 	keep(&v.ID, advisoryPattern)
+	var aliases []string
+	for _, name := range v.Aliases {
+		if advisoryPattern.MatchString(name) && name != v.ID && !slices.Contains(aliases, name) {
+			aliases = append(aliases, name)
+		}
+	}
+	v.Aliases = aliases
 	keep(&v.Package, packagePattern)
 	keep(&v.Installed, versionPattern)
 	keep(&v.Fixed, versionPattern)
@@ -227,7 +242,7 @@ func ReadReport(object json.RawMessage) (Report, bool) {
 		r.OS = ""
 	}
 	for _, v := range o.Report.Vulnerabilities {
-		r.Vulnerabilities = append(r.Vulnerabilities, Vulnerability{v.ID, v.Severity, v.Package, v.Installed, v.Fixed}.Clean())
+		r.Vulnerabilities = append(r.Vulnerabilities, Vulnerability{ID: v.ID, Severity: v.Severity, Package: v.Package, Installed: v.Installed, Fixed: v.Fixed}.Clean())
 	}
 	return r, true
 }
@@ -273,6 +288,8 @@ var reports = Op{
 	})},
 }
 
+const vulnerablePackages = "packageVulnerabilityDetails.vulnerablePackages[].join('|',[not_null(name,''),not_null(version,''),not_null(release,''),not_null(fixedInVersion,'')])"
+
 // Lookups are reads about one thing that another answer names. They cannot be
 // asked for by hand, and take the arguments in Given from the caller. Their
 // permissions are part of the policy for the command that uses them.
@@ -284,7 +301,8 @@ var Lookups = []Op{
 			{Name: "id", Path: "packageVulnerabilityDetails.vulnerabilityId", Kind: Label},
 			{Name: "severity", Path: "severity", Kind: Slug},
 			{Name: "status", Path: "status", Kind: Slug},
-			{Name: "packages", Path: "packageVulnerabilityDetails.vulnerablePackages[].join('|',[not_null(name,''),not_null(version,''),not_null(release,''),not_null(fixedInVersion,'')])", Kind: Software, List: true},
+			{Name: "packages", Path: vulnerablePackages, Kind: Software, List: true},
+			{Name: "aliases", Path: "packageVulnerabilityDetails.relatedVulnerabilities", Kind: Label, List: true},
 		},
 	},
 	{
@@ -315,6 +333,76 @@ var Lookups = []Op{
 			{Name: "default", Path: "compatibilities[0].defaultVersion", Kind: Bool},
 		},
 	},
+	{
+		// What Amazon Inspector knows about every image of a registry. Each
+		// filter names the account, because in a delegated administrator account
+		// the answer would cover the whole organization.
+		Service: "inspector2", Command: "list-coverage", Node: "image_coverage", Items: "coveredResources", Owner: "accountId",
+		Extra:  []string{"--filter-criteria", `{"accountId":[{"comparison":"EQUALS","value":"{account}"}],` + ofImages + `}`},
+		Action: "inspector2:ListCoverage", OnRequest: true, Optional: true,
+		Fields: []Field{
+			{Name: "resource", Path: "resourceId", Kind: ARN},
+			{Name: "status", Path: "scanStatus.statusCode", Kind: Slug},
+			{Name: "reason", Path: "scanStatus.reason", Kind: Slug},
+			{Name: "scanned_at", Path: "lastScannedAt", Kind: Time},
+			{Name: "tags", Path: "resourceMetadata.ecrImage.tags", Kind: Label, List: true},
+			{Name: "last_in_use_at", Path: "resourceMetadata.ecrImage.lastInUseAt", Kind: Time},
+			{Name: "in_use_count", Path: "resourceMetadata.ecrImage.inUseCount", Kind: Number},
+		},
+	},
+	{
+		// It counts critical, high and medium, and the rest only in all.
+		Service: "inspector2", Command: "list-finding-aggregations", Node: "image_counts", Items: "responses[].awsEcrContainerAggregation", Owner: "accountId",
+		Extra:  []string{"--aggregation-type", "AWS_ECR_CONTAINER", "--account-ids", `[{"comparison":"EQUALS","value":"{account}"}]`},
+		Action: "inspector2:ListFindingAggregations", OnRequest: true, Optional: true,
+		Fields: []Field{
+			{Name: "resource", Path: "resourceId", Kind: ARN},
+			{Name: "critical", Path: "severityCounts.critical", Kind: Number},
+			{Name: "high", Path: "severityCounts.high", Kind: Number},
+			{Name: "medium", Path: "severityCounts.medium", Kind: Number},
+			{Name: "all", Path: "severityCounts.all", Kind: Number},
+		},
+	},
+	{
+		Service: "inspector2", Command: "list-findings", Node: "image_vulnerability", Items: "findings", Owner: "awsAccountId",
+		Given: []string{"--filter-criteria"}, Action: "inspector2:ListFindings", OnRequest: true, Optional: true,
+		Fields: []Field{
+			{Name: "id", Path: "packageVulnerabilityDetails.vulnerabilityId", Kind: Label},
+			{Name: "resource", Path: "resources[0].id", Kind: ARN},
+			{Name: "severity", Path: "severity", Kind: Slug},
+			{Name: "status", Path: "status", Kind: Slug},
+			{Name: "packages", Path: vulnerablePackages, Kind: Software, List: true},
+			{Name: "aliases", Path: "packageVulnerabilityDetails.relatedVulnerabilities", Kind: Label, List: true},
+			{Name: "pushed_at", Path: "resources[0].details.awsEcrContainerImage.pushedAt", Kind: Time},
+		},
+	},
+}
+
+const ofImages = `"resourceType":[{"comparison":"EQUALS","value":"AWS_ECR_CONTAINER_IMAGE"}]`
+
+// ImageFindings is the filter for the vulnerabilities with one of some names,
+// in the images of one account. Each value is a comparison and a name.
+func ImageFindings(account, field string, values ...[2]string) string {
+	type match struct {
+		Comparison string `json:"comparison"`
+		Value      string `json:"value"`
+	}
+	filter := map[string][]match{"awsAccountId": {{"EQUALS", account}}, "resourceType": {{"EQUALS", "AWS_ECR_CONTAINER_IMAGE"}}, "findingStatus": {{"EQUALS", "ACTIVE"}}}
+	for _, v := range values {
+		filter[field] = append(filter[field], match{v[0], v[1]})
+	}
+	data, _ := json.Marshal(filter) // strings only
+	return string(data)
+}
+
+// FindLookup finds a lookup by the name of its operation.
+func FindLookup(name string) *Op {
+	for i := range Lookups {
+		if Lookups[i].Name() == name {
+			return &Lookups[i]
+		}
+	}
+	return nil
 }
 
 // Lookup finds the read that returns one type of item.

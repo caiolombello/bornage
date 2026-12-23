@@ -71,9 +71,10 @@ type exposedInput struct {
 }
 
 type vulnerableInput struct {
-	Clusters []string `json:"clusters" jsonschema:"clusters to read"`
+	Targets  []string `json:"targets,omitempty" jsonschema:"read every image in the Amazon ECR registry of these targets"`
+	Clusters []string `json:"clusters,omitempty" jsonschema:"clusters to read instead"`
 	About    string   `json:"about,omitempty" jsonschema:"one image such as nginx:1.29 for its vulnerable packages and fixes, or one vulnerability such as CVE-2025-30204 for the images that have it. Omit for all images"`
-	Scan     bool     `json:"scan,omitempty" jsonschema:"also examine what nothing else did with the Trivy on this machine. Downloads the images and takes minutes. Call it again to go on"`
+	Scan     bool     `json:"scan,omitempty" jsonschema:"also examine what nothing else did with the Trivy on this machine. Downloads the images and takes minutes. Call it again to go on. For targets it needs an image in about"`
 	Limit    int      `json:"limit,omitempty" jsonschema:"maximum records"`
 }
 
@@ -175,15 +176,22 @@ func New(e *engine.Engine, targets []config.Target, clusters []config.Cluster, o
 				p["limit"].Minimum, p["limit"].Maximum = &one, &limit
 			}, s.kube)
 	}
+	vulnerableText := "List known vulnerabilities of all images in the Amazon ECR registry of a target, with the version that has the fix. Name a CVE to find every image that has it."
 	if len(clusters) > 0 {
-		add(srv, s, "bornage_vulnerable", "Vulnerable images", "List known vulnerabilities of the images that run in Kubernetes clusters, with the version that has the fix, from the Trivy Operator, Amazon Inspector or ECR, or with scan from the Trivy on this machine. not_verified means that nobody looked, never that an image is clean. Read-only.", true,
-			func(in *jsonschema.Schema) {
-				p := in.Properties
-				targetList(p["clusters"], served)
-				p["about"].MaxLength = &maxImage
-				p["limit"].Minimum, p["limit"].Maximum = &one, &limit
-			}, s.vulnerable)
+		vulnerableText += " For clusters: the same about the images that run there, whatever registry they come from."
 	}
+	add(srv, s, "bornage_vulnerable", "Vulnerable images", vulnerableText+" The answers come from scanners that already looked, or with scan from the Trivy on this machine. not_verified means that it is not known, never that an image is clean. Read-only.", true,
+		func(in *jsonschema.Schema) {
+			p := in.Properties
+			targetList(p["targets"], names)
+			targetList(p["clusters"], served)
+			p["about"].MaxLength = &maxImage
+			p["limit"].Minimum, p["limit"].Maximum = &one, &limit
+			either(in, "targets", "clusters", len(targets), len(clusters))
+			if len(clusters) == 0 {
+				in.Required = append(in.Required, "targets")
+			}
+		}, s.vulnerable)
 	add(srv, s, "bornage_trace", "Trace", "Follow references from one resource in both directions, for example everything that uses a security group. Starts with the route to the internet and its public address. Read-only.", true,
 		func(in *jsonschema.Schema) {
 			p := in.Properties
@@ -356,11 +364,20 @@ func (s *server) kube(ctx context.Context, in kubeInput) (report.Report, int, er
 }
 
 func (s *server) vulnerable(ctx context.Context, in vulnerableInput) (report.Report, int, error) {
+	ask := engine.Vulnerable{About: in.About, Scan: in.Scan}
+	if len(in.Clusters) == 0 {
+		targets, err := s.pick(in.Targets)
+		if err != nil {
+			return report.Report{}, 0, err
+		}
+		rep, err := s.engine.VulnerableInRegistry(ctx, targets, ask)
+		return rep, in.Limit, err
+	}
 	clusters, err := s.pickClusters(in.Clusters)
-	if err != nil || len(clusters) == 0 {
+	if err != nil || len(in.Targets) > 0 {
 		return report.Report{}, 0, errTarget
 	}
-	rep, err := s.engine.Vulnerable(ctx, clusters, engine.Vulnerable{About: in.About, Scan: in.Scan})
+	rep, err := s.engine.Vulnerable(ctx, clusters, ask)
 	return rep, in.Limit, err
 }
 

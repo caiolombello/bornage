@@ -123,8 +123,11 @@ func (g *graph) account(res *report.Result) {
 	}
 	res.Sources = notable(slices.DeleteFunc(slices.Clone(g.reads), declined))
 	for _, s := range g.reads {
-		if declined(s) {
-			res.Note = strings.TrimSpace(res.Note + " " + optionalNotes[s.Operation+" "+s.Error.Code])
+		if !declined(s) {
+			continue
+		}
+		if note := optionalNotes[s.Operation+" "+s.Error.Code]; !strings.Contains(res.Note, note) {
+			res.Note = strings.TrimSpace(res.Note + " " + note)
 		}
 	}
 }
@@ -140,6 +143,10 @@ var optionalNotes = map[string]string{
 	podIdentity + " access_denied":      "Roles from EKS Pod Identity were not read, because that needs eks:ListPodIdentityAssociations and eks:DescribePodIdentityAssociation. bornage policy --optional includes them.",
 	catalog.Reports + " cluster_denied": "Reports of the Trivy Operator were not read, because the ClusterRole does not include them. If it runs in this cluster, apply bornage policy --kubernetes again.",
 	imageFindings + " access_denied":    "What Amazon ECR and Amazon Inspector found was not read, because that needs ecr:DescribeImageScanFindings. bornage policy --vulnerable prints it.",
+	listCoverage + " access_denied":     inspectorNote,
+	imageCounts + " access_denied":      inspectorNote,
+	listFindings + " access_denied":     inspectorNote,
+	readIndex + " access_denied":        "Lists of images for several platforms were not read, because that needs ecr:BatchGetImage. Their images are shown without a tag. bornage policy --vulnerable prints it.",
 	idleReads + " not_enabled":          "What AWS Compute Optimizer calls idle was not read, because this account has not turned it on. AWS does not charge for it.",
 }
 

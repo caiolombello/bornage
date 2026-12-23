@@ -322,10 +322,7 @@ func notable(sources []report.Source) []report.Source {
 // declined tells whether an optional read is missing because the operator did
 // not grant it or did not turn on the service. That is a choice, not a failure.
 func declined(s report.Source) bool {
-	op := cmp.Or(catalog.Find(s.Operation), catalog.FindKube(s.Operation))
-	if s.Operation == imageFindings {
-		op = catalog.Lookup("inspector_finding")
-	}
+	op := cmp.Or(catalog.Find(s.Operation), catalog.FindKube(s.Operation), catalog.FindLookup(s.Operation))
 	return op != nil && op.Optional && s.Error != nil && slices.Contains([]string{"access_denied", "cluster_denied", "not_enabled"}, s.Error.Code)
 }
 

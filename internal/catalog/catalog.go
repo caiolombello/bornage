@@ -900,6 +900,44 @@ var Ops = []Op{
 		},
 	},
 	{
+		Service: "ecr", Command: "describe-repositories", Node: "ecr_repository", Items: "repositories",
+		Owner: "registryId", Action: "ecr:DescribeRepositories",
+		Fields: []Field{
+			{Name: "repository_name", Path: "repositoryName", Kind: Slug, Default: true},
+			{Name: "repository_uri", Path: "repositoryUri", Kind: Label},
+			{Name: "image_tag_mutability", Path: "imageTagMutability", Kind: Slug, Default: true},
+			{Name: "scan_on_push", Path: "imageScanningConfiguration.scanOnPush", Kind: Bool},
+			{Name: "encryption_type", Path: "encryptionConfiguration.encryptionType", Kind: Slug},
+			{Name: "created_at", Path: "createdAt", Kind: Time, Default: true},
+		},
+	},
+	{
+		// The scan status and the counts are those of basic scanning. ECR leaves
+		// them out when Amazon Inspector scans the repository.
+		Service: "ecr", Command: "describe-images", Node: "ecr_image", Items: "imageDetails", OnRequest: true,
+		Steps: []Step{{Command: "describe-repositories", Items: "repositories[].repositoryName", Flag: "--repository-name", Action: "ecr:DescribeRepositories"}},
+		Owner: "registryId", Action: "ecr:DescribeImages",
+		Fields: []Field{
+			{Name: "image_digest", Path: "imageDigest", Kind: Label, Default: true},
+			{Name: "repository_name", Path: "repositoryName", Kind: Slug, Default: true},
+			{Name: "image_tags", Path: "imageTags", Kind: Label, List: true, Default: true},
+			{Name: "pushed_at", Path: "imagePushedAt", Kind: Time, Default: true},
+			{Name: "last_pulled_at", Path: "lastRecordedPullTime", Kind: Time, Volatile: true},
+			{Name: "size_bytes", Path: "imageSizeInBytes", Kind: Number},
+			{Name: "media_type", Path: "imageManifestMediaType", Kind: Label},
+			{Name: "artifact_media_type", Path: "artifactMediaType", Kind: Label},
+			{Name: "image_status", Path: "imageStatus", Kind: Slug},
+			{Name: "scan_status", Path: "imageScanStatus.status", Kind: Slug},
+			{Name: "scanned_at", Path: "imageScanFindingsSummary.imageScanCompletedAt", Kind: Time},
+			{Name: "critical", Path: "imageScanFindingsSummary.findingSeverityCounts.CRITICAL", Kind: Number},
+			{Name: "high", Path: "imageScanFindingsSummary.findingSeverityCounts.HIGH", Kind: Number},
+			{Name: "medium", Path: "imageScanFindingsSummary.findingSeverityCounts.MEDIUM", Kind: Number},
+			{Name: "low", Path: "imageScanFindingsSummary.findingSeverityCounts.LOW", Kind: Number},
+			{Name: "informational", Path: "imageScanFindingsSummary.findingSeverityCounts.INFORMATIONAL", Kind: Number},
+			{Name: "undefined", Path: "imageScanFindingsSummary.findingSeverityCounts.UNDEFINED", Kind: Number},
+		},
+	},
+	{
 		// The raw response carries environment variables. They have no Field.
 		Service: "lambda", Command: "list-functions", Node: "function", Items: "Functions",
 		Owner: "FunctionArn", Table: "aws_lambda_function", Action: "lambda:ListFunctions",
