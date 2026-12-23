@@ -26,3 +26,5 @@ Run `scripts/notices.sh` after a dependency change and `python3 scripts/brand.py
 ## Release
 
 Date the section in `CHANGELOG.md` as `## 0.1.0 2026-12-22`, then push the matching `v*` tag. The workflow refuses a version without a dated section, and creates a draft release with those notes for you to review.
+
+After you publish it, update `url` and `sha256` in [homebrew-tap](https://github.com/caiolombello/homebrew-tap).
