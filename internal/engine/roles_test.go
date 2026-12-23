@@ -23,11 +23,12 @@ func TestRoles(t *testing.T) {
 		t.Fatal(err, rep)
 	}
 	want := map[string]string{
-		"bastion-admin": "[AdministratorAccess] [AdministratorAccess] false false", // AWS managed
-		"checkout":      "[everything queues] [everything] false true",             // one statement instead of a list
-		"thumbnails":    "[] [] true false",                                        // inline, the second of two
-		"receipts":      "[was-everything] [] false false",                         // an old version, and a condition
-		"platform":      "[AmazonEKSClusterPolicy] [] false false",
+		"bastion-admin":  "[AdministratorAccess] [AdministratorAccess] false false", // AWS managed
+		"checkout":       "[everything queues] [everything] false true",             // one statement instead of a list
+		"thumbnails":     "[] [] true false",                                        // inline, the second of two
+		"receipts":       "[was-everything] [] false false",                         // an old version, and a condition
+		"storefront-web": "[] [] true false",                                        // what a workload in the cluster uses
+		"platform":       "[AmazonEKSClusterPolicy] [] false false",
 	}
 	for _, r := range rep.Results[0].Records {
 		name := r.Get("role_name").(string)

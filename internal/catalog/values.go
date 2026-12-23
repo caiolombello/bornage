@@ -30,6 +30,7 @@ const (
 	IAMName    // the same for IAM, where the path before the name is not part of it
 	ReasonTime // arrives as a reason such as "User initiated (2026-01-02 03:04:05 GMT)", leaves as the time in it
 	Amount     // a number of any precision, leaves with two decimals
+	Label      // a name in a cluster, or an image, withheld when it leaves the safe alphabet
 )
 
 // Withheld replaces a label that does not fit the safe alphabet. The record
@@ -40,6 +41,7 @@ var (
 	idPattern      = regexp.MustCompile(`^[a-z]{1,8}-([0-9a-f]{8}|[0-9a-f]{17})$`)
 	slugPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,139}$`)
 	textPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/@+=-]{0,127}$`)
+	labelPattern   = regexp.MustCompile(`^(?:\*\.)?[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,511}$`)
 	arnPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[A-Za-z0-9._:/@+=,-]{1,512}$`) // a bucket ARN has no account
 	domainPattern  = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63}){0,10}$`)
 	elbPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:(?:loadbalancer/[a-z]+|targetgroup)/([A-Za-z0-9-]{1,32})/[0-9a-f]+$`)
@@ -145,6 +147,11 @@ func (f *Field) scalar(v any) (any, bool) {
 		return s, slugPattern.MatchString(s)
 	case Text:
 		if !textPattern.MatchString(s) {
+			return Withheld, true
+		}
+		return s, true
+	case Label:
+		if !labelPattern.MatchString(s) {
 			return Withheld, true
 		}
 		return s, true

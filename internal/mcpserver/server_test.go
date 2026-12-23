@@ -24,7 +24,7 @@ func connect(t *testing.T, names ...string) *mcp.ClientSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(engine.New(cfg, engine.Execute, "mcp"), targets, report.Options{Limit: 50, Bytes: 8192}, "test")
+	srv := New(engine.New(cfg, engine.Execute, "mcp"), targets, nil, report.Options{Limit: 50, Bytes: 8192}, "test")
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), a, nil)
 	if err != nil {

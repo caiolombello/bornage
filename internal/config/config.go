@@ -24,9 +24,24 @@ type Target struct {
 	Connection string `json:"connection,omitempty"`
 }
 
+// Cluster binds one name to exactly one Kubernetes cluster. The UID is that of
+// its kube-system namespace, which no other cluster has. A context can be
+// renamed or point somewhere else tomorrow, the UID cannot.
+type Cluster struct {
+	Name       string `json:"name"`
+	Context    string `json:"context"`
+	UID        string `json:"uid"`
+	Kubeconfig string `json:"kubeconfig,omitempty"` // default ~/.kube/config
+	// Target is where the nodes and load balancers of the cluster run.
+	Target string `json:"target,omitempty"`
+	// EKSCluster is the name of the cluster in that target.
+	EKSCluster string `json:"eks_cluster,omitempty"`
+}
+
 type Config struct {
 	Version  int                 `json:"version"`
 	Targets  []Target            `json:"targets"`
+	Clusters []Cluster           `json:"clusters,omitempty"`
 	Groups   map[string][]string `json:"groups,omitempty"`
 	AuditLog string              `json:"audit_log,omitempty"`
 }
@@ -37,6 +52,7 @@ var (
 	ErrWritable = errors.New("config must not be writable by group or others, run: chmod 600")
 	ErrInvalid  = errors.New("config is invalid, compare it with config.example.json")
 	ErrScope    = errors.New("select 1 to 16 configured targets with --target or --group")
+	ErrClusters = errors.New("select 1 to 16 configured clusters with --cluster")
 	ErrExists   = errors.New("config already exists, left unchanged")
 	ErrWrite    = errors.New("cannot write config")
 )
@@ -49,6 +65,9 @@ var (
 	rolePattern       = regexp.MustCompile(`^[a-zA-Z0-9_+=,.@-]{1,64}$`)
 	accountPattern    = regexp.MustCompile(`^[0-9]{12}$`)
 	regionPattern     = regexp.MustCompile(`^[a-z]{2}(-[a-z]{2,10}){1,3}-[1-9][0-9]?$`)
+	contextPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:@/+=-]{0,255}$`)
+	uidPattern        = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	eksPattern        = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
 	connectionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 )
 
@@ -103,7 +122,7 @@ func Parse(data []byte) (*Config, error) {
 }
 
 func (c *Config) valid() bool {
-	if c.Version != 1 || len(c.Targets) == 0 || len(c.Targets) > 64 || len(c.Groups) > 32 {
+	if c.Version != 1 || len(c.Targets)+len(c.Clusters) == 0 || len(c.Targets) > 64 || len(c.Clusters) > 64 || len(c.Groups) > 32 {
 		return false
 	}
 	if c.AuditLog != "" && (!filepath.IsAbs(c.AuditLog) || filepath.Clean(c.AuditLog) != c.AuditLog) {
@@ -122,6 +141,15 @@ func (c *Config) valid() bool {
 			}
 			connections[t.Connection] = true
 		}
+	}
+	clusters := map[string]bool{}
+	for _, k := range c.Clusters {
+		if !namePattern.MatchString(k.Name) || clusters[k.Name] || !contextPattern.MatchString(k.Context) || !uidPattern.MatchString(k.UID) ||
+			(k.Kubeconfig != "" && (!filepath.IsAbs(k.Kubeconfig) || filepath.Clean(k.Kubeconfig) != k.Kubeconfig)) ||
+			(k.Target != "" && !names[k.Target]) || (k.EKSCluster != "" && (k.Target == "" || !eksPattern.MatchString(k.EKSCluster))) {
+			return false
+		}
+		clusters[k.Name] = true
 	}
 	for g, members := range c.Groups {
 		if !namePattern.MatchString(g) || len(members) == 0 || len(members) > 16 {
@@ -166,7 +194,8 @@ func strictKeys(d *json.Decoder, depth int, free bool) bool {
 			child = depth == 0 && key == "groups"
 			if !free {
 				switch key {
-				case "version", "targets", "groups", "audit_log", "name", "profile", "account", "region", "role", "connection":
+				case "version", "targets", "groups", "audit_log", "name", "profile", "account", "region", "role", "connection",
+					"clusters", "context", "uid", "kubeconfig", "target", "eks_cluster":
 				default:
 					return false
 				}
@@ -210,12 +239,59 @@ func (c *Config) Select(names, groups []string) ([]Target, error) {
 	return out, nil
 }
 
+// SelectClusters resolves explicit names, like Select.
+func (c *Config) SelectClusters(names []string) ([]Cluster, error) {
+	var known []string
+	byName := map[string]Cluster{}
+	for _, k := range c.Clusters {
+		byName[k.Name], known = k, append(known, k.Name)
+	}
+	fail := &ScopeError{ErrClusters, listed("Clusters", known)}
+	if len(names) == 0 || len(names) > 16 {
+		return nil, fail
+	}
+	var out []Cluster
+	for _, n := range names {
+		k, ok := byName[n]
+		if !ok {
+			return nil, fail
+		}
+		out = append(out, k)
+		delete(byName, n)
+	}
+	return out, nil
+}
+
+// Linked returns the target a cluster is linked to, or nil.
+func (c *Config) Linked(k Cluster) *Target {
+	for i := range c.Targets {
+		if c.Targets[i].Name == k.Target {
+			return &c.Targets[i]
+		}
+	}
+	return nil
+}
+
 // ScopeError names the configured targets and groups, never what the caller
 // asked for.
-type ScopeError struct{ names string }
+type ScopeError struct {
+	err   error
+	names string
+}
 
-func (e *ScopeError) Error() string { return ErrScope.Error() + e.names }
-func (e *ScopeError) Unwrap() error { return ErrScope }
+func (e *ScopeError) Error() string { return e.err.Error() + e.names }
+func (e *ScopeError) Unwrap() error { return e.err }
+
+func listed(label string, names []string) string {
+	const most = 30
+	if n := len(names); n > most {
+		names = append(names[:most:most], fmt.Sprintf("and %d more", n-most))
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return ". " + label + ": " + strings.Join(names, ", ")
+}
 
 func (c *Config) scopeError() error {
 	var targets, groups []string
@@ -226,20 +302,7 @@ func (c *Config) scopeError() error {
 		groups = append(groups, g)
 	}
 	slices.Sort(groups)
-	text := ""
-	for _, set := range []struct {
-		label string
-		names []string
-	}{{"Targets", targets}, {"Groups", groups}} {
-		const most = 30
-		if n := len(set.names); n > most {
-			set.names = append(set.names[:most:most], fmt.Sprintf("and %d more", n-most))
-		}
-		if len(set.names) > 0 {
-			text += ". " + set.label + ": " + strings.Join(set.names, ", ")
-		}
-	}
-	return &ScopeError{text}
+	return &ScopeError{ErrScope, listed("Targets", targets) + listed("Groups", groups)}
 }
 
 const template = `{

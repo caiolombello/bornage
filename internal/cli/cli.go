@@ -48,7 +48,7 @@ var (
 // printable lists every error allowed on stderr. Anything else, including
 // Cobra diagnostics that quote user input, collapses into errUsage.
 var printable = []error{
-	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
+	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrClusters, config.ErrExists, config.ErrWrite,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
 	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrWithin, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
@@ -63,6 +63,7 @@ type app struct {
 	output  report.Options
 	targets []string
 	groups  []string
+	named   []string // clusters
 	workers int
 	timeout time.Duration
 	failed  bool
@@ -159,6 +160,27 @@ func (a *app) scoped() (*engine.Engine, []config.Target, error) {
 	return a.engine(cfg, "cli"), targets, nil
 }
 
+// clustered is scoped for the commands that also take clusters. Exactly one
+// of the two lists comes back filled.
+func (a *app) clustered() (*engine.Engine, []config.Target, []config.Cluster, error) {
+	if len(a.named) == 0 {
+		e, targets, err := a.scoped()
+		return e, targets, nil, err
+	}
+	if len(a.targets)+len(a.groups) > 0 {
+		return nil, nil, nil, errUsage
+	}
+	if err := a.check(); err != nil {
+		return nil, nil, nil, err
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	clusters, err := cfg.SelectClusters(a.named)
+	return a.engine(cfg, "cli"), nil, clusters, err
+}
+
 func (a *app) engine(cfg *config.Config, caller string) *engine.Engine {
 	e := engine.New(cfg, a.run, caller)
 	e.Workers, e.Timeout = a.workers, a.timeout
@@ -169,17 +191,39 @@ func (a *app) scopeFlags(cmd *cobra.Command) *cobra.Command {
 	f := cmd.Flags()
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "configured target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "configured group of targets, repeatable")
+	return a.runFlags(cmd)
+}
+
+// clusterFlag adds clusters to a command.
+func (a *app) clusterFlag(cmd *cobra.Command) *cobra.Command {
+	cmd.Flags().StringArrayVarP(&a.named, "cluster", "c", nil, "configured Kubernetes cluster, repeatable")
+	_ = cmd.RegisterFlagCompletionFunc("cluster", a.names(func(c *config.Config) (out []string) {
+		for _, k := range c.Clusters {
+			out = append(out, k.Name)
+		}
+		return out
+	}))
+	return cmd
+}
+
+func (a *app) names(pick func(*config.Config) []string) cobra.CompletionFunc {
+	return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		cfg, err := config.Load(config.Path())
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return pick(cfg), cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
+func (a *app) runFlags(cmd *cobra.Command) *cobra.Command {
+	f := cmd.Flags()
 	f.IntVar(&a.workers, "concurrency", 8, "simultaneous adapter processes, 1-8")
 	f.DurationVar(&a.timeout, "timeout", 30*time.Second, "deadline for the whole command, up to 5m")
-	names := func(pick func(*config.Config) []string) cobra.CompletionFunc {
-		return func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			cfg, err := config.Load(config.Path())
-			if err != nil {
-				return nil, cobra.ShellCompDirectiveNoFileComp
-			}
-			return pick(cfg), cobra.ShellCompDirectiveNoFileComp
-		}
+	if f.Lookup("target") == nil {
+		return cmd
 	}
+	names := a.names
 	_ = cmd.RegisterFlagCompletionFunc("target", names(func(c *config.Config) (out []string) {
 		for _, t := range c.Targets {
 			out = append(out, t.Name)
@@ -214,7 +258,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.kubeCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -269,10 +313,7 @@ Write each filter in single quotes, or the shell takes ! < and > for itself:
 			return a.emit(e.Inventory(cmd.Context(), targets, in))
 		},
 	}
-	f := cmd.Flags()
-	f.StringSliceVar(&in.Fields, "fields", nil, `fields to return, comma separated, "*" for all`)
-	f.StringArrayVarP(&in.Where, "where", "w", nil, "filter such as 'state!=in-use', repeatable, all must match")
-	f.StringVar(&in.CountBy, "count-by", "", "return counts grouped by this field instead of rows")
+	a.inventoryFlags(cmd, &in)
 	return a.scopeFlags(cmd)
 }
 
@@ -298,6 +339,63 @@ and Region. Tables and columns come from "bornage ops".`,
 	})
 }
 
+func (a *app) kubeCmd() *cobra.Command {
+	var in engine.Inventory
+	cmd := &cobra.Command{
+		Use:   "kube KIND",
+		Short: "List one kind of object in a Kubernetes cluster through kubectl",
+		Long: `List one kind of object in a Kubernetes cluster through kubectl.
+
+Works with any cluster in the "clusters" list of the config, on EKS or not.
+bornage first confirms that the context leads to the cluster with the
+configured uid. It reads all namespaces, never Secrets or ConfigMaps, and
+drops environment variables, arguments and commands. The current context of
+kubectl is never used.
+
+Run "bornage ops kube" for the kinds and "bornage ops kube pods" for the
+fields of one. Filters work as in "bornage aws --help".
+
+beyond_baseline names what a pod asks for that the baseline level of the Pod
+Security Standards forbids. floating_images have the tag latest or none.`,
+		Example: `  bornage kube -c platform pods --count-by images
+  bornage kube -c platform deployments --where beyond_baseline=privileged
+  bornage kube -c platform nodes --fields version,container_runtime`,
+		Args: cobra.ExactArgs(1),
+		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) (out []string, _ cobra.ShellCompDirective) {
+			for i := range catalog.Kube {
+				if len(args) == 0 {
+					out = append(out, catalog.Kube[i].Command)
+				}
+			}
+			return out, cobra.ShellCompDirectiveNoFileComp
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.check(); err != nil {
+				return err
+			}
+			cfg, err := config.Load(config.Path())
+			if err != nil {
+				return err
+			}
+			clusters, err := cfg.SelectClusters(a.named)
+			if err != nil {
+				return err
+			}
+			in.Operation = "kube " + args[0]
+			return a.emit(a.engine(cfg, "cli").KubeInventory(cmd.Context(), clusters, in))
+		},
+	}
+	a.inventoryFlags(cmd, &in)
+	return a.clusterFlag(a.runFlags(cmd))
+}
+
+func (a *app) inventoryFlags(cmd *cobra.Command, in *engine.Inventory) {
+	f := cmd.Flags()
+	f.StringSliceVar(&in.Fields, "fields", nil, `fields to return, comma separated, "*" for all`)
+	f.StringArrayVarP(&in.Where, "where", "w", nil, "filter such as 'state!=in-use', repeatable, all must match")
+	f.StringVar(&in.CountBy, "count-by", "", "return counts grouped by this field instead of rows")
+}
+
 func (a *app) traceCmd() *cobra.Command {
 	in := engine.Trace{}
 	cmd := &cobra.Command{
@@ -315,24 +413,33 @@ with the name of something else is only found as role/NAME.
 
 "to_internet" comes first: subnet, route table, gateway and public address of
 each IPv4 default route. It shows the route, not whether traffic is allowed.
-At most 20 records per type are listed. Use --type to list all of one type.`,
+At most 20 records per type are listed. Use --type to list all of one type.
+
+With --cluster it starts inside a Kubernetes cluster and follows services,
+workloads, pods, nodes and service accounts. When the config links the cluster
+to a target, it goes on into AWS: to the load balancer in front, the instance
+below and the IAM role of the workload.`,
 		Example: `  bornage trace -t lab-east sg-0123456789abcdef0
+  bornage trace -c platform deployment/shop/web
   bornage trace -t lab-east db_instance/orders --depth 1
   bornage trace -t lab-east sg-0123456789abcdef0 --type instance`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			e, targets, err := a.scoped()
+			e, targets, clusters, err := a.clustered()
 			if err != nil {
 				return err
 			}
 			in.ID = args[0]
+			if len(clusters) > 0 {
+				return a.emit(e.TraceCluster(cmd.Context(), clusters, in))
+			}
 			return a.emit(e.Trace(cmd.Context(), targets, in))
 		},
 	}
 	cmd.Flags().IntVar(&in.Depth, "depth", 3, "hops to follow, 1-6")
 	cmd.Flags().StringSliceVar(&in.Types, "type", nil, "list only this resource type, and all of it, repeatable")
-	_ = cmd.RegisterFlagCompletionFunc("type", cobra.FixedCompletions(engine.TraceTypes(), cobra.ShellCompDirectiveNoFileComp))
-	return a.scopeFlags(cmd)
+	_ = cmd.RegisterFlagCompletionFunc("type", cobra.FixedCompletions(engine.ClusterTraceTypes(), cobra.ShellCompDirectiveNoFileComp))
+	return a.clusterFlag(a.scopeFlags(cmd))
 }
 
 func (a *app) unusedCmd() *cobra.Command {
@@ -394,7 +501,8 @@ func (a *app) exposedCmd() *cobra.Command {
                        its port open
   instance, network_interface
                        public address, route and open security group
-  load_balancer        internet-facing, with a listener its groups let in
+  load_balancer, classic_load_balancer
+                       internet-facing, with a listener its groups let in
   load_balancer_target instance, function or interface behind one of those
   function             function URL with auth type NONE
   eks_cluster          API endpoint that accepts every address
@@ -418,17 +526,42 @@ type to list all of it.
 --save writes everything found to a new file for your user only. --since reads
 such a file and lists the differences instead: "new", "changed" and "gone".
 "maybe_new" means the earlier run could not judge that type. Differences do
-not change the exit code, look at "matched".`,
+not change the exit code, look at "matched".
+
+With --cluster it lists what is dangerous in a Kubernetes cluster instead:
+
+  kube_service, kube_ingress, kube_gateway
+                       open to the internet
+  kube_public_workload what answers behind one of those, with what someone
+                       gets who takes it over
+  kube_binding         access for everyone, with or without signing in
+  kube_admin           service account in use that may do everything, or read
+                       every Secret
+  kube_privileged_workload
+                       goes beyond the baseline level of the Pod Security
+                       Standards, for example with the disk of the node
+  kube_floating_image  image in use with the tag latest or none
+  kube_open_namespace  runs pods without any NetworkPolicy
+
+Load balancers and IAM roles need a cluster that is linked to its target in
+the config. What runs in namespaces that start with "kube-" is listed last.`,
 		Example: `  bornage exposed -t lab-east
+  bornage exposed -c platform
   bornage exposed -g sandbox bucket snapshot
   bornage exposed -t lab-east --save monday.json
   bornage exposed -t lab-east --since monday.json --save tuesday.json`,
-		ValidArgs: engine.ExposedTypes(),
+		ValidArgs: append(engine.ExposedTypes(), engine.ClusterExposedTypes()...),
 		Args:      cobra.ArbitraryArgs, // the engine names the valid types
 		RunE: func(cmd *cobra.Command, args []string) error {
-			e, targets, err := a.scoped()
+			e, targets, clusters, err := a.clustered()
 			if err != nil {
 				return err
+			}
+			if len(clusters) > 0 {
+				if save != "" || since != "" {
+					return engine.ErrFindingsTarget
+				}
+				return a.emit(e.ExposedInClusters(cmd.Context(), clusters, args))
 			}
 			if save == "" && since == "" {
 				return a.emit(e.Exposed(cmd.Context(), targets, args))
@@ -462,7 +595,7 @@ not change the exit code, look at "matched".`,
 	}
 	cmd.Flags().StringVar(&save, "save", "", "write everything found to this new file, for one target")
 	cmd.Flags().StringVar(&since, "since", "", "list what changed since this file from --save, - reads standard input")
-	return a.scopeFlags(cmd)
+	return a.clusterFlag(a.scopeFlags(cmd))
 }
 
 func (a *app) expiringCmd() *cobra.Command {
@@ -653,7 +786,11 @@ func (a *app) targetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.emit(engine.Targets(cfg.Targets), nil)
+			rep := engine.Targets(cfg.Targets)
+			if len(cfg.Clusters) > 0 {
+				rep.Results = append(rep.Results, engine.Clusters(cfg.Clusters))
+			}
+			return a.emit(rep, nil)
 		}})
 	return cmd
 }
@@ -665,7 +802,8 @@ func (a *app) doctorCmd() *cobra.Command {
 		Long: `Check the config and the adapters.
 
 By default this starts no process and contacts nothing. With --live it runs
-the AWS CLI for the selected targets and confirms account and role.`,
+the AWS CLI for the selected targets and confirms account and role, and
+kubectl for the selected clusters and confirms their uid.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.check(); err != nil {
@@ -674,6 +812,7 @@ the AWS CLI for the selected targets and confirms account and role.`,
 			cfg, cfgErr := config.Load(config.Path())
 			var e *engine.Engine
 			var targets []config.Target
+			var clusters []config.Cluster
 			if cfgErr == nil {
 				e = a.engine(cfg, "cli")
 			}
@@ -682,24 +821,31 @@ the AWS CLI for the selected targets and confirms account and role.`,
 					return cfgErr
 				}
 				var err error
-				if targets, err = cfg.Select(a.targets, a.groups); err != nil {
-					return err
+				if len(a.named) > 0 {
+					if clusters, err = cfg.SelectClusters(a.named); err != nil {
+						return err
+					}
 				}
-			} else if len(a.targets)+len(a.groups) > 0 {
+				if len(a.targets)+len(a.groups) > 0 || len(clusters) == 0 {
+					if targets, err = cfg.Select(a.targets, a.groups); err != nil {
+						return err
+					}
+				}
+			} else if len(a.targets)+len(a.groups)+len(a.named) > 0 {
 				return errUsage
 			}
-			return a.emit(engine.Doctor(cmd.Context(), e, cfgErr, targets))
+			return a.emit(engine.Doctor(cmd.Context(), e, cfgErr, targets, clusters))
 		},
 	}
-	cmd.Flags().BoolVar(&live, "live", false, "also confirm the identity of the selected targets with AWS STS")
-	return a.scopeFlags(cmd)
+	cmd.Flags().BoolVar(&live, "live", false, "also confirm the identity of the selected targets and clusters")
+	return a.clusterFlag(a.scopeFlags(cmd))
 }
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace, exposed, expiring, optional := false, false, false, false
+	trace, exposed, expiring, optional, kubernetes := false, false, false, false, false
 	cmd := &cobra.Command{
-		Use: "policy", Short: "Print the least-privilege IAM policy",
+		Use: "policy", Short: "Print the least-privilege IAM policy or Kubernetes ClusterRole",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
 operations, for trace and unused, for exposed, or for expiring. With targets
 selected it is limited to their Regions.
@@ -707,11 +853,25 @@ Two reads are left out unless --optional or --operation names them, because
 everything else works without them: what IAM roles allow, for trace and exposed,
 and what AWS Compute Optimizer calls idle, for unused.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
-Nothing is sent to AWS.`,
-		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
+Nothing is sent to AWS.
+
+--kubernetes prints a ClusterRole instead, that may list what "bornage ops
+kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
+		Example: `  bornage policy --kubernetes | kubectl --context platform apply -f -
+  bornage policy -t lab-east --operation "ec2 describe-instances"
   bornage policy --trace`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
+			if kubernetes {
+				if trace || exposed || expiring || optional || len(operations)+len(a.targets)+len(a.groups) > 0 {
+					return errUsage
+				}
+				data, err := catalog.ClusterRole()
+				if err != nil {
+					return err
+				}
+				return a.write(data)
+			}
 			var ops, named []*catalog.Op
 			for _, name := range operations {
 				op := catalog.Find(name)
@@ -761,6 +921,7 @@ Nothing is sent to AWS.`,
 	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
 	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
+	f.BoolVar(&kubernetes, "kubernetes", false, "print the ClusterRole for the reader of a cluster")
 	f.BoolVar(&optional, "optional", false, "also allow the optional reads among those")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
@@ -782,12 +943,12 @@ func (a *app) configCmd() *cobra.Command {
 }
 
 func (a *app) mcpCmd() *cobra.Command {
-	return a.scopeFlags(&cobra.Command{
+	return a.clusterFlag(a.scopeFlags(&cobra.Command{
 		Use: "mcp", Short: "Serve the selected targets to an MCP client over stdio",
 		Long: `Serve the selected targets to an MCP client over stdio.
 
-The targets are fixed when the server starts. A client can narrow them but
-never add one. --limit, --bytes, --concurrency and --timeout are ceilings.`,
+The targets and clusters are fixed when the server starts. A client can narrow
+them but never add one. --limit, --bytes, --concurrency and --timeout are ceilings.`,
 		Example: `  bornage mcp -t lab-east --bytes 16384`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -798,11 +959,19 @@ never add one. --limit, --bytes, --concurrency and --timeout are ceilings.`,
 			if err != nil {
 				return err
 			}
-			targets, err := cfg.Select(a.targets, a.groups)
-			if err != nil {
-				return err
+			var targets []config.Target
+			var clusters []config.Cluster
+			if len(a.named) > 0 {
+				if clusters, err = cfg.SelectClusters(a.named); err != nil {
+					return err
+				}
 			}
-			return mcpserver.Serve(cmd.Context(), a.engine(cfg, "mcp"), targets, a.output, Version(), a.in, a.out)
+			if len(a.targets)+len(a.groups) > 0 || len(clusters) == 0 {
+				if targets, err = cfg.Select(a.targets, a.groups); err != nil {
+					return err
+				}
+			}
+			return mcpserver.Serve(cmd.Context(), a.engine(cfg, "mcp"), targets, clusters, a.output, Version(), a.in, a.out)
 		},
-	})
+	}))
 }

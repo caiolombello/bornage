@@ -65,7 +65,7 @@ type Engine struct {
 	caller  string // "cli" or "mcp", recorded in the audit log
 	Workers int
 	Timeout time.Duration
-	slots   chan struct{} // one per running AWS CLI process
+	slots   chan struct{} // one per running AWS CLI or kubectl process
 	now     func() time.Time
 }
 
@@ -112,29 +112,40 @@ type Inventory struct {
 
 // Inventory runs one catalog operation on each target through the AWS CLI.
 func (e *Engine) Inventory(ctx context.Context, targets []config.Target, in Inventory) (report.Report, error) {
-	r := read{op: catalog.Find(in.Operation)}
+	r, err := prepare(catalog.Find(in.Operation), in)
+	if err != nil {
+		return report.Report{}, err
+	}
+	return e.fan(ctx, "aws "+r.op.Name(), "live", len(targets), r, func(ctx context.Context, i int) report.Result {
+		return e.one(ctx, targets[i], r, 0)
+	})
+}
+
+// prepare validates a request before anything is started.
+func prepare(op *catalog.Op, in Inventory) (read, error) {
+	r := read{op: op}
 	if r.op == nil {
-		return report.Report{}, ErrOperation
+		return r, ErrOperation
 	}
 	var ok bool
 	unknown := &NameError{ErrFields, "Fields", names(r.op, func(*catalog.Field) bool { return true })}
 	if r.fields, ok = r.op.Select(in.Fields, false); !ok {
-		return report.Report{}, unknown
+		return r, unknown
 	}
 	r.show = r.fields
 	for _, w := range in.Where {
 		if err := r.filter(w); err != nil {
-			return report.Report{}, err
+			return r, err
 		}
 	}
 	if in.CountBy != "" {
 		r.count = r.op.Field(in.CountBy)
 		if r.count == nil || r.count == r.op.Key() || len(in.Fields) > 0 {
-			return report.Report{}, unknown
+			return r, unknown
 		}
 		r.require(r.count)
 	}
-	return e.fan(ctx, "aws "+r.op.Name(), "live", targets, r, 0)
+	return r, nil
 }
 
 // Query runs constrained SQL on each target through Steampipe.
@@ -148,29 +159,29 @@ func (e *Engine) Query(ctx context.Context, targets []config.Target, sql string)
 			return report.Report{}, ErrTable
 		}
 	}
-	return e.fan(ctx, "query "+r.op.Table, "may_be_cached", targets, r, limit)
+	return e.fan(ctx, "query "+r.op.Table, "may_be_cached", len(targets), r, func(ctx context.Context, i int) report.Result {
+		return e.one(ctx, targets[i], r, limit)
+	})
 }
 
-func (e *Engine) fan(ctx context.Context, name, freshness string, targets []config.Target, r read, limit int) (report.Report, error) {
+func (e *Engine) fan(ctx context.Context, name, freshness string, n int, r read, one func(context.Context, int) report.Result) (report.Report, error) {
 	if err := e.limits(); err != nil {
 		return report.Report{}, err
 	}
-	audit, err := e.audit(name, targets)
+	audit, err := e.audit(name)
 	if err != nil {
 		return report.Report{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	rep := report.Report{Operation: name, Freshness: freshness, Results: make([]report.Result, len(targets))}
+	rep := report.Report{Operation: name, Freshness: freshness, Results: make([]report.Result, n)}
 	for _, c := range r.where {
 		rep.Filter = append(rep.Filter, c.field.Name+c.op+c.text)
 	}
 	if r.count != nil {
 		rep.CountBy = r.count.Name
 	}
-	each(len(targets), e.Workers, func(i int) {
-		rep.Results[i] = e.one(ctx, targets[i], r, limit)
-	})
+	each(n, e.Workers, func(i int) { rep.Results[i] = one(ctx, i) })
 	return rep, audit(rep)
 }
 
@@ -193,6 +204,11 @@ func (e *Engine) one(ctx context.Context, t config.Target, r read, limit int) re
 		res.Error = problem(code)
 		return res
 	}
+	return shape(res, rows, more, r, limit)
+}
+
+// shape filters, counts and projects the rows that were read.
+func shape(res report.Result, rows []report.Record, more bool, r read, limit int) report.Result {
 	res.Observed = len(rows)
 	matched := rows[:0:0]
 	for _, row := range rows {
@@ -202,7 +218,7 @@ func (e *Engine) one(ctx context.Context, t config.Target, r read, limit int) re
 	}
 	// SQL already filtered. A row that fails its own predicate is not trusted.
 	if r.sql && len(matched) != len(rows) {
-		return report.Result{Scope: scope(t), Error: problem("invalid_response")}
+		return report.Result{Scope: res.Scope, Error: problem("invalid_response")}
 	}
 	res.Matched = len(matched)
 	if more {
@@ -278,11 +294,33 @@ func Targets(targets []config.Target) report.Report {
 	return report.Report{Operation: "target list", Freshness: "local", Results: []report.Result{res}}
 }
 
+// Clusters does the same for clusters. The caller sees both in one report.
+func Clusters(clusters []config.Cluster) report.Result {
+	res := report.Result{Observed: len(clusters), Matched: len(clusters)}
+	for _, k := range clusters {
+		var target, eks any
+		if k.Target != "" {
+			target = k.Target
+		}
+		if k.EKSCluster != "" {
+			eks = k.EKSCluster
+		}
+		res.Records = append(res.Records, report.Record{{Name: "cluster", Value: k.Name}, {Name: "context", Value: k.Context}, {Name: "uid", Value: k.UID},
+			{Name: "target", Value: target}, {Name: "eks_cluster", Value: eks}})
+	}
+	return res
+}
+
 // Operations lists the catalog, one service of it, or the fields of one
-// operation.
+// operation. The kinds of a cluster are the service "kube".
 func Operations(name string) (report.Report, error) {
 	res := report.Result{}
-	if !strings.Contains(name, " ") {
+	if name == "kube" {
+		for i := range catalog.Kube {
+			op := &catalog.Kube[i]
+			res.Records = append(res.Records, report.Record{{Name: "operation", Value: op.Name()}, {Name: "api_group", Value: cmp.Or(op.Kube.Group, "core")}, {Name: "verb", Value: "list"}})
+		}
+	} else if !strings.Contains(name, " ") {
 		for i := range catalog.Ops {
 			op := &catalog.Ops[i]
 			if name != "" && name != op.Service {
@@ -298,7 +336,7 @@ func Operations(name string) (report.Report, error) {
 			return report.Report{}, ErrOperation
 		}
 	} else {
-		op := catalog.Find(name)
+		op := cmp.Or(catalog.Find(name), catalog.FindKube(name))
 		if op == nil {
 			return report.Report{}, ErrOperation
 		}
@@ -317,8 +355,9 @@ func Operations(name string) (report.Report, error) {
 }
 
 // Doctor checks the local setup. With targets it also starts the AWS CLI to
-// confirm the version and the identity behind each one.
-func Doctor(ctx context.Context, e *Engine, cfgErr error, targets []config.Target) (report.Report, error) {
+// confirm the version and the identity behind each one, and with clusters
+// kubectl to confirm that each context leads where the config says.
+func Doctor(ctx context.Context, e *Engine, cfgErr error, targets []config.Target, clusters []config.Cluster) (report.Report, error) {
 	local := report.Result{}
 	check := func(name string, ok, required bool) {
 		local.Records = append(local.Records, report.Record{{Name: "check", Value: name}, {Name: "ok", Value: ok}, {Name: "required", Value: required}})
@@ -331,37 +370,52 @@ func Doctor(ctx context.Context, e *Engine, cfgErr error, targets []config.Targe
 		}
 	}
 	check("config", cfgErr == nil, true)
-	needSQL := false
+	needSQL, needAWS, needKube := false, true, false
 	if e != nil {
+		needAWS, needKube = len(e.cfg.Targets) > 0, len(e.cfg.Clusters) > 0
 		for _, t := range e.cfg.Targets {
 			needSQL = needSQL || t.Connection != ""
 		}
 	}
-	for _, tool := range []string{"aws", "steampipe"} {
-		path, err := exec.LookPath(tool)
-		check(tool, err == nil && filepath.IsAbs(path), tool == "aws" || needSQL)
+	for _, tool := range []struct {
+		name     string
+		required bool
+	}{{"aws", needAWS}, {"steampipe", needSQL}, {"kubectl", needKube}} {
+		if tool.name == "kubectl" && !needKube {
+			continue
+		}
+		path, err := exec.LookPath(tool.name)
+		check(tool.name, err == nil && filepath.IsAbs(path), tool.required)
 	}
 	rep := report.Report{Operation: "doctor", Freshness: "local"}
-	if len(targets) > 0 {
+	if len(targets)+len(clusters) > 0 {
 		if err := e.limits(); err != nil {
 			return rep, err
 		}
-		audit, err := e.audit("doctor --live", targets)
+		audit, err := e.audit("doctor --live")
 		if err != nil {
 			return rep, err
 		}
 		rep.Freshness = "live"
 		ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 		defer cancel()
-		data, code := e.run(ctx, "aws", "--version")
-		v2 := code == "" && strings.HasPrefix(string(data), "aws-cli/2.")
-		check("aws_cli_v2", v2, true)
-		if !v2 && code == "" {
-			local.Error = problem("unsupported_tool")
+		if len(targets) > 0 {
+			data, code := e.run(ctx, "aws", "--version")
+			v2 := code == "" && strings.HasPrefix(string(data), "aws-cli/2.")
+			check("aws_cli_v2", v2, true)
+			if !v2 && code == "" {
+				local.Error = problem("unsupported_tool")
+			}
 		}
-		live := make([]report.Result, len(targets))
-		each(len(targets), e.Workers, func(i int) {
-			res := report.Result{Scope: scope(targets[i]), Error: problem(e.attest(ctx, targets[i]))}
+		live := make([]report.Result, len(targets)+len(clusters))
+		each(len(live), e.Workers, func(i int) {
+			var res report.Result
+			if i < len(targets) {
+				res = report.Result{Scope: scope(targets[i]), Error: problem(e.attest(ctx, targets[i]))}
+			} else {
+				res = clusterResult(clusters[i-len(targets)])
+				res.Error = problem(e.attestCluster(ctx, clusters[i-len(targets)]))
+			}
 			res.Records = []report.Record{{{Name: "check", Value: "identity"}, {Name: "ok", Value: res.Error == nil}}}
 			res.Observed, res.Matched = 1, 1
 			live[i] = res
@@ -379,7 +433,7 @@ func Doctor(ctx context.Context, e *Engine, cfgErr error, targets []config.Targe
 // audit opens the log before any adapter starts and returns the function that
 // appends the outcome. Entries carry scope, counts and codes, never records
 // or filter values.
-func (e *Engine) audit(operation string, targets []config.Target) (func(report.Report) error, error) {
+func (e *Engine) audit(operation string) (func(report.Report) error, error) {
 	if e.cfg.AuditLog == "" {
 		return func(report.Report) error { return nil }, nil
 	}
@@ -390,18 +444,25 @@ func (e *Engine) audit(operation string, targets []config.Target) (func(report.R
 	started := time.Now()
 	return func(r report.Report) error {
 		type entry struct {
-			Target   string `json:"target"`
-			Account  string `json:"account"`
-			Region   string `json:"region"`
+			Target   string `json:"target,omitempty"`
+			Account  string `json:"account,omitempty"`
+			Region   string `json:"region,omitempty"`
+			Cluster  string `json:"cluster,omitempty"`
 			Observed int    `json:"observed"`
 			Error    string `json:"error,omitempty"`
 		}
-		entries := make([]entry, 0, len(targets))
+		entries := make([]entry, 0, len(r.Results))
 		for _, res := range r.Results {
-			if res.Scope == nil {
+			if res.Scope == nil && res.Cluster == nil {
 				continue
 			}
-			item := entry{Target: res.Scope.Target, Account: res.Scope.Account, Region: res.Scope.Region, Observed: res.Observed}
+			item := entry{Observed: res.Observed}
+			if s := res.Scope; s != nil {
+				item.Target, item.Account, item.Region = s.Target, s.Account, s.Region
+			}
+			if res.Cluster != nil {
+				item.Cluster = res.Cluster.Name
+			}
 			if res.Error != nil {
 				item.Error = res.Error.Code
 			}

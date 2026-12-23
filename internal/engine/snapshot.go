@@ -90,7 +90,7 @@ func (e *Engine) Snapshot(ctx context.Context, targets []config.Target, operatio
 		return nil, report.Report{}, err
 	}
 	t := targets[0]
-	audit, err := e.audit("snapshot", targets)
+	audit, err := e.audit("snapshot")
 	if err != nil {
 		return nil, report.Report{}, err
 	}

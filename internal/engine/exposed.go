@@ -33,7 +33,7 @@ type exposedRule struct {
 
 var (
 	network = []string{"ec2 describe-network-interfaces", "ec2 describe-security-groups", "ec2 describe-subnets", "ec2 describe-route-tables"}
-	owners  = []string{"ec2 describe-instances", "elbv2 describe-load-balancers", "rds describe-db-instances"}
+	owners  = []string{"ec2 describe-instances", "elbv2 describe-load-balancers", "rds describe-db-instances", "elb describe-load-balancers"}
 )
 
 const (
@@ -43,6 +43,7 @@ const (
 	bucketACL    = "s3api get-bucket-acl"
 	targetHealth = "elbv2 describe-target-health"
 	functionList = "lambda list-functions"
+	classicList  = "elb describe-load-balancers"
 )
 
 // Data that anyone can copy comes first, then what the network lets in.
@@ -56,7 +57,8 @@ var exposedRules = []exposedRule{
 	{node: "instance", needs: network, helps: []string{owners[0], roleDetails}, find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("instance") }},
 	{node: "network_interface", needs: network, helps: owners[1:], find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("network_interface") }},
 	{node: "load_balancer", needs: append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...), find: (*exposure).loadBalancers},
-	{node: "load_balancer_target", needs: append([]string{"elbv2 describe-target-groups", "elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...),
+	{node: "classic_load_balancer", needs: append([]string{classicList}, network[1:]...), find: (*exposure).classicBalancers},
+	{node: "load_balancer_target", needs: append([]string{classicList, "elbv2 describe-target-groups", "elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...),
 		helps: []string{network[0], owners[0], functionList, roleDetails}, later: []string{targetHealth}, find: (*exposure).targets},
 	{node: "function", needs: []string{"lambda list-function-url-configs"}, helps: []string{functionList, roleDetails}, find: (*exposure).functions},
 	{node: "eks_cluster", needs: []string{"eks describe-cluster"}, find: (*exposure).clusters},
@@ -129,6 +131,23 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (
 		}
 	}
 	x.readAccess()
+	x.judge(rules, &res)
+	if x.noAnalyzer {
+		res.Note += analyzerNote
+	}
+	for i, r := range x.found {
+		x.found[i] = x.withRole(r)
+	}
+	if slices.ContainsFunc(x.found, func(r report.Record) bool { return r.Get("role") != nil }) {
+		res.Note += accessNote
+	}
+	x.g.reads = x.order
+	x.g.account(&res)
+	return res, x.found
+}
+
+// judge runs the rules, and says which types it could not judge completely.
+func (x *exposure) judge(rules []exposedRule, res *report.Result) {
 	for _, r := range rules {
 		usable, complete := true, true
 		for _, name := range r.needs {
@@ -145,18 +164,6 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (
 			res.NotChecked = append(res.NotChecked, r.node)
 		}
 	}
-	if x.noAnalyzer {
-		res.Note += analyzerNote
-	}
-	for i, r := range x.found {
-		x.found[i] = x.withRole(r)
-	}
-	if slices.ContainsFunc(x.found, func(r report.Record) bool { return r.Get("role") != nil }) {
-		res.Note += accessNote
-	}
-	x.g.reads = x.order
-	x.g.account(&res)
-	return res, x.found
 }
 
 // exposure is what one run knows about one target.
@@ -171,6 +178,7 @@ type exposure struct {
 	found      []report.Record
 	noAnalyzer bool
 	access     map[string]string // by role
+	k          *kubeState        // the cluster, when it is about one
 }
 
 const (
@@ -487,12 +495,17 @@ func (x *exposure) interfaces(kind string) (records []report.Record, all bool) {
 
 // managed tells whether an interface belongs to a load balancer or database
 // that another rule judges. AWS does not name the owner, so it is matched by
-// subnet and security groups. A classic load balancer finds no match and is
-// listed as an interface.
+// subnet and security groups. Without a match it is listed as an interface.
 func (x *exposure) managed(face report.Record) bool {
-	kind := map[any]string{"amazon-elb": "load_balancer", "amazon-rds": "db_instance"}[face.Get("managed_by")]
+	var rows []report.Record
+	switch face.Get("managed_by") {
+	case "amazon-elb":
+		rows = slices.Concat(x.g.rows["load_balancer"], x.g.rows["classic_load_balancer"])
+	case "amazon-rds":
+		rows = x.g.rows["db_instance"]
+	}
 	subnet, _ := face.Get("subnet_id").(string)
-	return kind != "" && slices.ContainsFunc(x.g.rows[kind], func(row report.Record) bool {
+	return slices.ContainsFunc(rows, func(row report.Record) bool {
 		return slices.Contains(texts(row.Get("subnet_ids")), subnet) && slices.Equal(texts(row.Get("security_group_ids")), texts(face.Get("security_group_ids")))
 	})
 }
@@ -563,6 +576,29 @@ func (x *exposure) loadBalancers() (records []report.Record, all bool) {
 	return records, all
 }
 
+func (x *exposure) classicBalancers() (records []report.Record, all bool) {
+	all = true
+	for _, row := range x.g.rows["classic_load_balancer"] {
+		if row.Get("scheme") != "internet-facing" {
+			continue
+		}
+		v4, _, known := x.anyRouted(row) // it has no IPv6 address inside a VPC
+		r := x.opened(texts(row.Get("security_group_ids")), v4, false)
+		all = all && known && !r.unknown
+		var ports []string
+		for _, listener := range texts(row.Get("ports")) {
+			port, err := strconv.Atoi(strings.TrimPrefix(listener, "tcp/"))
+			if err == nil && slices.ContainsFunc(r.ports, func(p string) bool { return covers(p, "tcp", port) }) {
+				ports = append(ports, listener)
+			}
+		}
+		if r.ports = ports; len(ports) > 0 {
+			records = append(records, reachable("classic_load_balancer", row[0].Value.(string), nil, "internet-facing with an open listener", r))
+		}
+	}
+	return records, all
+}
+
 // targets lists what an open load balancer forwards to. An application load
 // balancer can itself be the target of a network load balancer, so what it
 // forwards to counts as well. Rules and health do not matter: a target group
@@ -575,6 +611,18 @@ func (x *exposure) targets() (records []report.Record, all bool) {
 		open[r.Get("id").(string)] = true
 	}
 	found, order := map[target]reach{}, []target{}
+	classic, known := x.classicBalancers()
+	all = all && known
+	for _, r := range classic {
+		name := r.Get("id").(string)
+		for _, id := range texts(x.index[node{"classic_load_balancer", name}].Get("instance_ids")) {
+			to := target{"instance", id}
+			if _, seen := found[to]; !seen {
+				order = append(order, to)
+			}
+			found[to] = reach{groups: add(found[to].groups, name)}
+		}
+	}
 	for {
 		fronts := map[string][]string{} // target group to its open load balancers
 		for _, group := range x.g.rows["target_group"] {
