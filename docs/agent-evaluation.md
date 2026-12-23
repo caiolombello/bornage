@@ -28,7 +28,7 @@ Three questions in the same account with 1,010 security groups:
 ## What made the difference
 
 - **Certificates.** `aws acm list-certificates` hides elliptic curve certificates unless you ask for them. Haiku was wrong in all three runs. In one it answered: "No ACM certificates exist in this account". Sonnet noticed the empty answer and asked again. bornage always asks for every key type.
-- **Scope.** Haiku sometimes went on to read every other Region, then could not answer because access was denied there. With bornage there is no way to leave the target.
+- **Scope.** In 5 runs Haiku went on to read other Regions. Three were the certificate runs above, where the other Regions were empty too. The other two were about Elastic IPs, where access was denied. In one of them it had the right address, but answered null because it could not check the rest. With bornage there is no way to leave the target.
 - **Token use.** Both models write good `--query` expressions, which return only the answer. bornage adds its envelope, and its instructions are part of every request.
 
 ## What it changed in bornage
