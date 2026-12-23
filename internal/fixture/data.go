@@ -244,6 +244,11 @@ func Response(a Account, operation string) any {
 			target("checkout-web", "instance", 8080, "app/storefront/50dc6c495c0c9188"),
 			target("checkout-old", "ip", 80),
 		}}
+	case "elbv2 describe-target-health":
+		return obj{"TargetHealthDescriptions": list{
+			obj{"Target": obj{"Id": id("i-", "checkout-01"), "Port": 8080}, "HealthCheckPort": "8080", "TargetHealth": obj{"State": "healthy"}},
+			obj{"Target": obj{"Id": id("i-", "checkout-02"), "Port": 8080}, "HealthCheckPort": "8080", "TargetHealth": obj{"State": "unhealthy", "Reason": "Target.Timeout", "Description": Secret}},
+		}}
 	case "elbv2 describe-load-balancers":
 		zones := list{}
 		for _, s := range []string{"public-a", "app-b"} {
@@ -428,6 +433,8 @@ func Answer(a Account, operation string, flags map[string][]string) any {
 		return len(flags[flag]) == 1 && strings.HasPrefix(flags[flag][0], prefix)
 	}
 	switch {
+	case operation == "elbv2 describe-target-health" && !strings.Contains(strings.Join(flags["--target-group-arn"], ""), "/checkout-web/"):
+		return obj{"TargetHealthDescriptions": list{}}
 	case operation == "s3api get-public-access-block" && about("--bucket", "shop-logs"):
 		return obj{"PublicAccessBlockConfiguration": obj{"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": true, "RestrictPublicBuckets": true}}
 	case operation == "s3api get-bucket-policy-status" && about("--bucket", "shop-logs"):

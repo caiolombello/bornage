@@ -16,7 +16,7 @@ import jmespath
 
 BORNAGE = os.environ.get("BORNAGE", "bornage")
 ELB = re.compile(r".*:(?:loadbalancer/[a-z]+|targetgroup)/([^/]+)/")
-ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup)/([^/]+(?:/[^/]+)?)(?:/[0-9a-f-]+)?")
+ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup)/([^/]+(?:/[^/]+)?)(?:/[0-9a-f-]+)?|arn:[^/]*:function:([^:]+)(?::[^:]+)?")
 KINDS = {"Time": 5, "ELBName": 11, "ARNName": 12}  # catalog.Kind
 
 
@@ -39,7 +39,7 @@ def normal(field, value):
     if field["Kind"] == KINDS["ELBName"]:
         return ELB.match(value)[1]
     if field["Kind"] == KINDS["ARNName"]:
-        return ARN_NAME.fullmatch(value)[1]
+        return next(filter(None, ARN_NAME.fullmatch(value).groups()))
     return value
 
 

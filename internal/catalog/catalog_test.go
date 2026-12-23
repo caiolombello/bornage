@@ -49,7 +49,7 @@ func TestCatalogIsReadOnlyAndConsistent(t *testing.T) {
 			if f.SQL != "" && op.Table == "" {
 				t.Errorf("%s.%s: SQL without a table", op.Name(), f.Name)
 			}
-			if regexp.MustCompile(`(?i)environ|user_?data|master|password|secret|token|description|policy`).MatchString(f.Name+f.Path+f.SQL) && f.Kind != Bool && f.Name != "managed_by" { // yes or no holds no secret, and TestManagedBy covers the other
+			if regexp.MustCompile(`(?i)environ|user_?data|master|password|secret|token|description|policy`).MatchString(f.Name+strings.ReplaceAll(f.Path, "TargetHealthDescriptions", "")+f.SQL) && f.Kind != Bool && f.Name != "managed_by" { // yes or no holds no secret, and TestManagedBy covers the other
 				t.Errorf("%s.%s: sensitive field", op.Name(), f.Name)
 			}
 		}

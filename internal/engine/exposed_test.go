@@ -30,7 +30,8 @@ func TestExposed(t *testing.T) {
 	want := map[string][]string{
 		"bucket": {"shop-assets.us-east-1"}, "snapshot": {fixture.ID(lab, "snap-", "workshop")}, "image": {fixture.ID(lab, "ami-", "workshop")},
 		"db_snapshot": {"reporting-demo"}, "instance": {fixture.ID(lab, "i-", "bastion")}, "load_balancer": {"storefront"},
-		"function": {"arn:aws:lambda:us-east-1:111111111111:function:thumbnails"}, "eks_cluster": {"platform"}, "resource_policy": {"arn:aws:sqs:us-east-1:111111111111:inbox"},
+		"load_balancer_target": {fixture.ID(lab, "i-", "checkout-02"), fixture.ID(lab, "i-", "checkout-01")},
+		"function":             {"arn:aws:lambda:us-east-1:111111111111:function:thumbnails"}, "eks_cluster": {"platform"}, "resource_policy": {"arn:aws:sqs:us-east-1:111111111111:inbox"},
 	}
 	a, _ := json.Marshal(listed(res))
 	b, _ := json.Marshal(want)
@@ -57,7 +58,7 @@ func (s estate) run(_ context.Context, _ string, a ...string) ([]byte, string) {
 	at := slices.Index(a, "--no-cli-auto-prompt") + 1
 	name := a[at] + " " + a[at+1]
 	answer, ok := s[name]
-	if i := slices.Index(a, "--bucket"); i > 0 {
+	if i := max(slices.Index(a, "--bucket"), slices.Index(a, "--target-group-arn")); i > 0 {
 		if own, found := s[name+" "+a[i+1]]; found {
 			answer, ok = own, true
 		}
@@ -242,6 +243,61 @@ func TestExposedNetwork(t *testing.T) {
 		}
 		if strings.Join(got, ", ") != tc.want || strings.Join(res.NotChecked, " ") != tc.notChecked {
 			t.Errorf("%s:\n got %q, not checked %v\nwant %q, not checked %v", name, strings.Join(got, ", "), res.NotChecked, tc.want, tc.notChecked)
+		}
+	}
+}
+
+func TestExposedTargets(t *testing.T) {
+	arn := func(kind, name string) string {
+		return `"arn:aws:elasticloadbalancing:us-east-1:111111111111:` + kind + name + `/1"`
+	}
+	const lbs, groups, health = "elbv2 describe-load-balancers", "elbv2 describe-target-groups", "elbv2 describe-target-health"
+	open := `{"name":"front","scheme":"internet-facing","subnet_ids":["subnet-00000001"]},{"name":"inner","scheme":"internal","subnet_ids":["subnet-00000001"]}`
+	group := func(name, protocol, lb string) string {
+		return `{"target_group_name":"` + name + `","protocol":"` + protocol + `","vpc_id":"vpc-00000001","load_balancer_names":["` + lb + `"]}`
+	}
+	answer := func(rows ...string) estate {
+		s := estate{lbs: open, lbs + " ids": arn("loadbalancer/net/", "front") + "," + arn("loadbalancer/app/", "inner"),
+			"elbv2 describe-listeners":  `{"listener_arn":"arn:aws:elasticloadbalancing:us-east-1:111111111111:listener/net/front/1/1","load_balancer_name":"front","port":443,"protocol":"TCP"}`,
+			"ec2 describe-subnets":      `{"subnet_id":"subnet-00000001","vpc_id":"vpc-00000001"}`,
+			"ec2 describe-route-tables": `{"route_table_id":"rtb-00000001","vpc_id":"vpc-00000001","main":true,"internet_gateway_ids":["igw-00000001"]}`,
+			"ec2 describe-instances":    `{"instance_id":"i-00000001","name":"box"}`,
+			"ec2 describe-network-interfaces": `{"network_interface_id":"eni-00000001","subnet_id":"subnet-00000001","vpc_id":"vpc-00000001","private_ip_addresses":["10.0.0.4","10.0.0.5"]},
+				{"network_interface_id":"eni-00000002","subnet_id":"subnet-00000001","vpc_id":"vpc-00000002","private_ip_addresses":["10.0.0.6"]}`,
+			groups:          group("web", "TCP", "front") + "," + group("api", "HTTP", "inner"),
+			groups + " ids": arn("targetgroup/", "web") + "," + arn("targetgroup/", "api")}
+		for i := 0; i < len(rows); i += 2 {
+			s[rows[i]] = rows[i+1]
+		}
+		return s
+	}
+	web, api := health+` arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/web/1`, health+` arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/api/1`
+	for name, tc := range map[string]struct {
+		s       estate
+		want    string
+		checked bool
+	}{
+		"instance":                     {answer(web, `{"instance_ids":["i-00000001"],"ports":["8080"]}`, api, `{"instance_ids":["i-00000002"]}`), "i-00000001 box [tcp/8080] front", true},
+		"two ports":                    {answer(web, `{"instance_ids":["i-00000001"],"ports":["8080","8081"]}`), "i-00000001 box <nil> front", true},
+		"function":                     {answer(web, `{"function_names":["orders"]}`), "orders <nil> <nil> front", true},
+		"address of a task":            {answer(web, `{"ip_addresses":["10.0.0.5"],"ports":["80"]}`), "eni-00000001 10.0.0.5 [tcp/80] front", true},
+		"address in another VPC":       {answer(web, `{"ip_addresses":["10.0.0.6"]}`), "10.0.0.6 <nil> <nil> front", true},
+		"through an internal one":      {answer(web, `{"load_balancer_names":["inner"],"ports":["443"]}`, api, `{"instance_ids":["i-00000001"],"ports":["80"]}`), "i-00000001 box [tcp/80] inner, inner <nil> [tcp/443] front", true},
+		"nothing registered":           {answer(web, `{}`), "", true},
+		"health is denied":             {answer(web, "!access_denied"), "", false},
+		"target groups are denied":     {answer(groups, "!access_denied"), "", false},
+		"target groups stop early":     {answer(groups, "+"+group("web", "TCP", "front"), web, `{"instance_ids":["i-00000001"]}`), "i-00000001 box <nil> front", false},
+		"load balancers are denied":    {answer(lbs, "!access_denied"), "", false},
+		"interfaces are denied":        {answer("ec2 describe-network-interfaces", "!access_denied", web, `{"ip_addresses":["10.0.0.5"]}`), "10.0.0.5 <nil> <nil> front", true},
+		"only internal load balancers": {answer(lbs, strings.ReplaceAll(open, "internet-facing", "internal"), web, `{"instance_ids":["i-00000001"]}`), "", true},
+	} {
+		res := exposedIn(t, tc.s, "load_balancer_target")
+		var got []string
+		for _, r := range res.Records {
+			got = append(got, fmt.Sprint(r.Get("id"), " ", r.Get("name"), " ", r.Get("ports"), " ", strings.TrimPrefix(r.Get("why").(string), "behind open load balancer ")))
+		}
+		if strings.Join(got, ", ") != tc.want || (len(res.NotChecked) == 0) != tc.checked {
+			t.Errorf("%s: got %q, not checked %v, %v", name, got, res.NotChecked, res.Sources)
 		}
 	}
 }

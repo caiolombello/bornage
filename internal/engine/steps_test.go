@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caiolombello/bornage/internal/fixture"
 	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
 	"github.com/caiolombello/bornage/internal/report"
 )
@@ -177,6 +178,9 @@ func TestTraceCrossesTheNewServices(t *testing.T) {
 		{"load_balancer/storefront", "references certificate " + cert},
 		{"load_balancer/storefront", "references listener arn:aws:elasticloadbalancing:us-east-1:111111111111:listener/app/storefront/50dc6c495c0c9188/a1f7dc8efc522ab2"},
 		{"target_group/checkout-web", "referenced_by ecs_service shop/cart"},
+		{"load_balancer/storefront", "referenced_by target_group checkout-web"},
+		{"target_group/checkout-web", "references instance " + fixture.ID(fixture.Accounts["lab"], "i-", "checkout-01")},
+		{"instance/" + fixture.ID(fixture.Accounts["lab"], "i-", "checkout-02"), "referenced_by target_group checkout-web"},
 		{"ecs_cluster/shop", "referenced_by ecs_service shop/search"},
 		{"eks_cluster/platform", "referenced_by eks_nodegroup platform/general"},
 		{"auto_scaling_group/worker", "referenced_by eks_nodegroup platform/general"},

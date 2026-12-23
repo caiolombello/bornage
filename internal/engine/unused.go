@@ -93,7 +93,13 @@ func (e *Engine) Unused(ctx context.Context, targets []config.Target, types []st
 }
 
 func (r unusedRule) needs(op *catalog.Op) bool {
-	return op.Node == r.node || (r.references && refers(op, r.node))
+	return op.Node == r.node || r.uses(op)
+}
+
+// uses tells whether an operation can show that a resource is in use. Being
+// registered as a target does not count, because it says nothing about traffic.
+func (r unusedRule) uses(op *catalog.Op) bool {
+	return r.references && op.Extends == "" && refers(op, r.node)
 }
 
 func (e *Engine) unused(ctx context.Context, t config.Target, ops []*catalog.Op, rules []unusedRule, types []string) report.Result {
@@ -112,7 +118,7 @@ func (e *Engine) unused(ctx context.Context, t config.Target, ops []*catalog.Op,
 	for _, r := range rules {
 		judged := g.sources[r.node].Error == nil
 		for _, op := range ops {
-			judged = judged && (!r.references || !refers(op, r.node) || g.complete(op.Node))
+			judged = judged && (!r.uses(op) || g.complete(op.Node))
 		}
 		if !judged {
 			res.NotChecked = append(res.NotChecked, r.node)
