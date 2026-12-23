@@ -299,6 +299,32 @@ var Ops = []Op{
 		Fields: []Field{{Name: "state", Path: "State", Kind: Slug, Default: true}},
 	},
 	{
+		// Whether the account stops the internet gateways of its VPCs.
+		Service: "ec2", Command: "describe-vpc-block-public-access-options", Node: "vpc_access_block", Items: "[VpcBlockPublicAccessOptions]",
+		Owner: "AwsAccountId", Action: "ec2:DescribeVpcBlockPublicAccessOptions", Unpaged: true,
+		Fields: []Field{
+			{Name: "region", Path: "AwsRegion", Kind: Slug, Default: true},
+			{Name: "internet_gateway_block_mode", Path: "InternetGatewayBlockMode", Kind: Slug, Default: true},
+			{Name: "state", Path: "State", Kind: Slug, Default: true},
+			{Name: "managed_by", Path: "ManagedBy", Kind: Slug, Default: true},
+			{Name: "exclusions_allowed", Path: "ExclusionsAllowed", Kind: Slug},
+			{Name: "last_update_time", Path: "LastUpdateTimestamp", Kind: Time},
+		},
+	},
+	{
+		// The AWS CLI does not page this call, and the API refuses it without a
+		// size. An account can have 50 unless AWS raised the limit.
+		Service: "ec2", Command: "describe-vpc-block-public-access-exclusions", Node: "vpc_access_exclusion", Items: "VpcBlockPublicAccessExclusions",
+		Extra: []string{"--max-results", "1000"}, Owner: "ResourceArn", Action: "ec2:DescribeVpcBlockPublicAccessExclusions", Unpaged: true,
+		Fields: []Field{
+			{Name: "exclusion_id", Path: "ExclusionId", Kind: Slug, Default: true},
+			{Name: "resource_arn", Path: "ResourceArn", Kind: ARN, Default: true},
+			{Name: "internet_gateway_exclusion_mode", Path: "InternetGatewayExclusionMode", Kind: Slug, Default: true},
+			{Name: "state", Path: "State", Kind: Slug, Default: true},
+			{Name: "creation_time", Path: "CreationTimestamp", Kind: Time},
+		},
+	},
+	{
 		Service: "ec2", Command: "describe-volumes", Node: "volume", PageSize: 1000, Items: "Volumes",
 		Table: "aws_ebs_volume", Action: "ec2:DescribeVolumes",
 		Fields: []Field{
@@ -871,6 +897,44 @@ var Ops = []Op{
 			{Name: "resource_type", Path: "resourceType", Kind: Text, Default: true},
 			{Name: "is_public", Path: "isPublic", Kind: Bool, Default: true},
 			{Name: "created_at", Path: "createdAt", Kind: Time},
+		},
+	},
+	{
+		Service: "ecr", Command: "describe-repositories", Node: "ecr_repository", Items: "repositories",
+		Owner: "registryId", Action: "ecr:DescribeRepositories",
+		Fields: []Field{
+			{Name: "repository_name", Path: "repositoryName", Kind: Slug, Default: true},
+			{Name: "repository_uri", Path: "repositoryUri", Kind: Label},
+			{Name: "image_tag_mutability", Path: "imageTagMutability", Kind: Slug, Default: true},
+			{Name: "scan_on_push", Path: "imageScanningConfiguration.scanOnPush", Kind: Bool},
+			{Name: "encryption_type", Path: "encryptionConfiguration.encryptionType", Kind: Slug},
+			{Name: "created_at", Path: "createdAt", Kind: Time, Default: true},
+		},
+	},
+	{
+		// The scan status and the counts are those of basic scanning. ECR leaves
+		// them out when Amazon Inspector scans the repository.
+		Service: "ecr", Command: "describe-images", Node: "ecr_image", Items: "imageDetails", OnRequest: true,
+		Steps: []Step{{Command: "describe-repositories", Items: "repositories[].repositoryName", Flag: "--repository-name", Action: "ecr:DescribeRepositories"}},
+		Owner: "registryId", Action: "ecr:DescribeImages",
+		Fields: []Field{
+			{Name: "image_digest", Path: "imageDigest", Kind: Label, Default: true},
+			{Name: "repository_name", Path: "repositoryName", Kind: Slug, Default: true},
+			{Name: "image_tags", Path: "imageTags", Kind: Label, List: true, Default: true},
+			{Name: "pushed_at", Path: "imagePushedAt", Kind: Time, Default: true},
+			{Name: "last_pulled_at", Path: "lastRecordedPullTime", Kind: Time, Volatile: true},
+			{Name: "size_bytes", Path: "imageSizeInBytes", Kind: Number},
+			{Name: "media_type", Path: "imageManifestMediaType", Kind: Label},
+			{Name: "artifact_media_type", Path: "artifactMediaType", Kind: Label},
+			{Name: "image_status", Path: "imageStatus", Kind: Slug},
+			{Name: "scan_status", Path: "imageScanStatus.status", Kind: Slug},
+			{Name: "scanned_at", Path: "imageScanFindingsSummary.imageScanCompletedAt", Kind: Time},
+			{Name: "critical", Path: "imageScanFindingsSummary.findingSeverityCounts.CRITICAL", Kind: Number},
+			{Name: "high", Path: "imageScanFindingsSummary.findingSeverityCounts.HIGH", Kind: Number},
+			{Name: "medium", Path: "imageScanFindingsSummary.findingSeverityCounts.MEDIUM", Kind: Number},
+			{Name: "low", Path: "imageScanFindingsSummary.findingSeverityCounts.LOW", Kind: Number},
+			{Name: "informational", Path: "imageScanFindingsSummary.findingSeverityCounts.INFORMATIONAL", Kind: Number},
+			{Name: "undefined", Path: "imageScanFindingsSummary.findingSeverityCounts.UNDEFINED", Kind: Number},
 		},
 	},
 	{

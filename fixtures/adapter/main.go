@@ -99,14 +99,16 @@ func aws(args []string) {
 			flags = flags[:n]
 		}
 		flags = flags[:max(0, len(flags)-len(op.Extra))]
-		if len(flags) != 2*len(op.Given) {
-			fail(252, "unexpected arguments")
-		}
-		for i, name := range op.Given {
-			if flags[2*i] != name {
-				fail(252, "unexpected arguments")
+		name := ""
+		for _, f := range flags {
+			if strings.HasPrefix(f, "--") {
+				name = f
+			} else {
+				given[name] = append(given[name], f)
 			}
-			given[name] = flags[2*i+1 : 2*i+2]
+		}
+		if len(given) != len(op.Given) || slices.ContainsFunc(op.Given, func(name string) bool { return len(given[name]) == 0 }) {
+			fail(252, "unexpected arguments")
 		}
 		if data = fixture.Answer(account, operation, given); operation == "eks describe-addon-versions" && given["--kubernetes-version"][0] == "" {
 			fail(252, "no version")
@@ -289,6 +291,9 @@ func trivy(args []string) {
 		return
 	}
 	fixed := []string{"image", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update"}
+	if len(args) == 11 { // the registry did not say for which platform it is
+		args = slices.Insert(args, 9, "--platform=")
+	}
 	if len(args) != 12 || !slices.Equal(args[:5], fixed) || !slices.Equal(args[6:9], []string{"--quiet", "--skip-version-check", "--disable-telemetry"}) || args[10] != "--" {
 		fail(1, "Fatal error unexpected arguments")
 	}

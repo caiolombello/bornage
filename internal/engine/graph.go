@@ -27,6 +27,7 @@ type graph struct {
 	known   map[node]bool
 	out, in map[node][]edge
 	faces   map[address]string // interfaces by private address
+	block   func() *blockade   // reads VPC Block Public Access, may be nil
 }
 
 // address is only unique inside its VPC.
@@ -39,7 +40,7 @@ var graphExtra = map[string][]string{
 	"db_instance": {"status", "db_cluster_identifier", "engine", "multi_az", "storage_type", "allocated_storage"}, "db_cluster": {"status", "engine"},
 	"idle_resource": {"resource_type", "finding", "look_back_days", "monthly_savings_usd"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id", "private_ip_addresses", "ipv6_addresses"},
 	"security_group": {"group_name", "owner_id"}, "internet_gateway": {"name", "owner_id"},
-	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"}, "certificate": {"domain_name", "in_use"},
+	"subnet": {"owner_id"}, "nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"}, "certificate": {"domain_name", "in_use"},
 	"target_health": {"ip_addresses"},
 }
 
@@ -73,7 +74,7 @@ func graphOps() []*catalog.Op {
 // TraceOperations returns what trace and unused read, for policy generation.
 // It includes the optional read that a linked cluster adds.
 func TraceOperations() []*catalog.Op {
-	ops := append(graphOps(), catalog.Find(podIdentity))
+	ops := append(graphOps(), catalog.Find(podIdentity), catalog.Find(vpcBlock), catalog.Find(vpcExclusions))
 	for _, op := range unusedOps(unusedRules) {
 		if !slices.Contains(ops, op) {
 			ops = append(ops, op)
@@ -321,10 +322,7 @@ func notable(sources []report.Source) []report.Source {
 // declined tells whether an optional read is missing because the operator did
 // not grant it or did not turn on the service. That is a choice, not a failure.
 func declined(s report.Source) bool {
-	op := cmp.Or(catalog.Find(s.Operation), catalog.FindKube(s.Operation))
-	if s.Operation == imageFindings {
-		op = catalog.Lookup("inspector_finding")
-	}
+	op := cmp.Or(catalog.Find(s.Operation), catalog.FindKube(s.Operation), catalog.FindLookup(s.Operation))
 	return op != nil && op.Optional && s.Error != nil && slices.Contains([]string{"access_denied", "cluster_denied", "not_enabled"}, s.Error.Code)
 }
 

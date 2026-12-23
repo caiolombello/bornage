@@ -34,6 +34,8 @@ sed -e 's/ACCOUNT/000000000000/' -e 's/TAGS/sandbox=bornage/' workloads.yaml | k
 
 Before `terraform destroy`, run `kubectl --kubeconfig ./kube-admin delete service web -n shop` and wait until the load balancer and its security group are gone. In an account that GuardDuty watched, it installed an add-on in the cluster and added routes to the route table by itself. Both went away with the cluster and the VPC. The node waits for the private endpoints, so it can take ten minutes to join. This directory was applied in steps, not once from start to end.
 
+[registry](registry/main.tf) is one private ECR repository for `bornage vulnerable -t`. It leaves the scanning settings of the registry alone, because they apply to every repository of the account. Push an old public image for several platforms, and one with nothing to recognize in it, such as `hello-world`. Storage and scans cost a few cents.
+
 `live_check.py` reads every operation with the AWS CLI, with bornage and, if the target has a connection, through Steampipe. It prints counts and field names, never an ID.
 
 - `tags` and `instance_profile` help in organizations that require them.

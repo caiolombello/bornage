@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0 2026-12-23
+
+- **Fixed:** `vulnerable` called an image `none_known` when Amazon Inspector listed nothing for it. Inspector answers the same when it recognized nothing in the image, and for some minutes after a push. Such an image is now `not_verified` with `unconfirmed` as the reason. This affects 0.9.0, for images in Amazon ECR
+- `bornage vulnerable -t TARGET` looks through [every image in the Amazon ECR registry](docs/adr/0011-known-vulnerabilities.md) of a target, whether something runs it or not. Name a CVE for all images that have it, with their tags, platform and the version that has the fix
+- A vulnerability is found by its other names too, such as GHSA next to CVE
+- When you name a CVE, an image with an old or incomplete examination that does not mention it is `not_verified`. Before, it counted as free of it
+- `exposed` leaves out what [VPC Block Public Access](docs/adr/0007-exposed.md) keeps closed, for targets and for clusters, and says how much that is. `trace` says when that setting stops the route to the internet
+- Four more operations: two for VPC Block Public Access, ECR repositories and ECR images
+- The MCP tool `bornage_vulnerable` is also there for targets
+- `bornage policy` needs to be applied again: it holds four new actions. `bornage policy --vulnerable` prints three more optional ones, for Amazon Inspector
+
 ## 0.9.0 2026-12-23
 
 - `bornage vulnerable` lists the images that run in a cluster with their [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md) and the version that has the fix. It asks the Trivy Operator, then Amazon Inspector or ECR. Name an image for its packages, or a CVE for the images that have it

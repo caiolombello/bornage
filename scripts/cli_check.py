@@ -31,6 +31,7 @@ CALLS = 100  # engine.callLimit
 REGISTRY = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com"
 UID = "0f0e0d0c-0b0a-4908-8706-050403020100"
 FINDINGS = 1200  # of one image, more than a page
+STORED = 1200  # images in the first repository, more than a page
 ECS = f"arn:aws:ecs:us-east-1:{ACCOUNT}:"
 
 lock = threading.Lock()
@@ -186,6 +187,39 @@ def answer(state, action, params):
         rows = [{"severity": "CRITICAL", "status": "ACTIVE", "packageVulnerabilityDetails": {"vulnerabilityId": f"CVE-2026-{i:04}", "vulnerablePackages": [
             {"name": "openssl", "version": "3.0", "release": "1", "fixedInVersion": "0:3.1-1"}]}} for i in ids]
         return json.dumps({**head, "imageScanStatus": {"status": "ACTIVE"}, "imageScanFindings": {"imageScanCompletedAt": 1577836800, "enhancedFindings": rows}, **({"nextToken": token} if token else {})})
+    if action == "DescribeRepositories":
+        ids, token = page(state, {**params, "NextToken": params.get("nextToken")}, "maxResults", 100)
+        rows = [{"repositoryName": f"shop/r{i}", "registryId": ACCOUNT, "repositoryUri": f"{REGISTRY}/shop/r{i}", "createdAt": 1577836800, "imageTagMutability": "MUTABLE"} for i in ids]
+        return json.dumps({"repositories": rows, **({"nextToken": token} if token else {})})
+    if action == "DescribeImages" and "repositoryName" in params:
+        name = params["repositoryName"]
+        ids, token = page({"items": STORED if name == "shop/r0" else 1}, {**params, "NextToken": params.get("nextToken")}, "maxResults", 100)
+        rows = [{"registryId": ACCOUNT, "repositoryName": name, "imageDigest": digest(f"{name}/{i}"), "imageSizeInBytes": 1, "imagePushedAt": 1577836800 + i, "artifactMediaType": "application/vnd.oci.image.config.v1+json",
+                 "imageManifestMediaType": "application/vnd.oci.image.manifest.v1+json", **({} if i in (2, 4) else {"imageTags": [f"v{i}"]})} for i in ids]
+        if name == "shop/r0" and rows and ids[0] == 0:  # a list of 2 and 4
+            rows[0] = {**rows[0], "imageManifestMediaType": "application/vnd.oci.image.index.v1+json"}
+            del rows[0]["artifactMediaType"]
+        return json.dumps({"imageDetails": rows, **({"nextToken": token} if token else {})})
+    if params.get("service") == "inspector2":
+        body = params["body"]
+        mine = [{"comparison": "EQUALS", "value": ACCOUNT}]
+        assert mine in (body.get("accountIds"), *(v for v in body.get("filterCriteria", {}).values())), body  # never the whole organization
+        ids, token = page({"items": STORED}, {**body, "NextToken": body.get("nextToken")}, "maxResults", 25)
+        more = {"nextToken": token} if token else {}
+        arn = lambda i: f"arn:aws:ecr:us-east-1:{ACCOUNT}:repository/shop/r0/{digest(f'shop/r0/{i}')}"
+        if action == "ListCoverage":
+            return json.dumps({**more, "coveredResources": [{"accountId": ACCOUNT, "resourceId": arn(i), "resourceType": "AWS_ECR_CONTAINER_IMAGE", "scanType": "PACKAGE", "lastScannedAt": 1577836800,
+                "scanStatus": {"statusCode": "ACTIVE", "reason": "SUCCESSFUL"} if i else {"statusCode": "INACTIVE", "reason": "UNSUPPORTED_MEDIA_TYPE"}} for i in ids]})
+        even = [i for i in ids if i and i % 2 == 0]
+        if action == "ListFindingAggregations":
+            return json.dumps({**more, "aggregationType": "AWS_ECR_CONTAINER", "responses": [{"awsEcrContainerAggregation": {"accountId": ACCOUNT, "resourceId": arn(i), "severityCounts": {"all": 4, "critical": 1, "high": 2, "medium": 0}}} for i in even]})
+        if not any(m["value"] == "CVE-2026-1" for m in body["filterCriteria"].get("vulnerabilityId", [])):
+            return json.dumps({"findings": []})
+        return json.dumps({**more, "findings": [{"awsAccountId": ACCOUNT, "severity": "CRITICAL", "status": "ACTIVE", "resources": [{"id": arn(i), "type": "AWS_ECR_CONTAINER_IMAGE", "details": {"awsEcrContainerImage": {"pushedAt": 1577836800}}}],
+            "packageVulnerabilityDetails": {"vulnerabilityId": "CVE-2026-1", "relatedVulnerabilities": [], "vulnerablePackages": [{"name": "openssl", "version": "3.0", "fixedInVersion": "3.1"}]}} for i in even]})
+    if action == "BatchGetImage" and params["repositoryName"] == "shop/r0":
+        rows = [{"digest": digest(f"shop/r0/{i}"), "platform": {"os": "linux", "architecture": a}} for i, a in ((2, "amd64"), (4, "arm64"))]
+        return json.dumps({"images": [{"imageId": params["imageIds"][0], "imageManifest": json.dumps({"manifests": rows})}], "failures": []})
     if action == "BatchGetImage":
         assert len(params["acceptedMediaTypes"]) == 2 and len(params["imageIds"]) == 1, params
         rows = [{"digest": digest(a), "platform": {"os": "linux", "architecture": a}} for a in ("amd64", "arm64")]
@@ -261,6 +295,8 @@ def rest(service, path, query):
         return "ListBuckets", []
     if service == "access-analyzer":
         return "ListFindings" if "finding" in path else "ListAnalyzers", []
+    if service == "inspector2":
+        return {"/coverage/list": "ListCoverage", "/findings/aggregation/list": "ListFindingAggregations", "/findings/list": "ListFindings"}[path], []
     if service == "lambda" and path.rstrip("/").endswith("/urls"):
         return "ListFunctionUrlConfigs", [path.split("/functions/")[1].split("/")[0]]
     if service == "eks" and path.startswith("/cluster-versions"):
@@ -284,7 +320,7 @@ def refusal(service, content):
         return 503, {}, "<Response><Errors><Error><Code>RequestLimitExceeded</Code><Message>Request limit exceeded.</Message></Error></Errors></Response>"
     if service in ("s3", "s3control"):
         return 503, {}, "<Error><Code>SlowDown</Code><Message>Reduce your request rate.</Message></Error>"
-    if service in ("eks", "access-analyzer"):
+    if service in ("eks", "access-analyzer", "inspector2"):
         return 429, {"x-amzn-ErrorType": "ThrottlingException"}, '{"message":"Rate exceeded"}'
     if service == "lambda":
         return 429, {"x-amzn-ErrorType": "TooManyRequestsException"}, '{"message":"Rate exceeded","Reason":"CallerRateLimitExceeded"}'
@@ -463,6 +499,24 @@ def main():
             _, result, error, code, _ = run(home, real, ["vulnerable", "-c", "real"], throttle=always)
             return code == 1 and result["records"] and not any(r["status"] == "none_known" for r in result["records"]) and result["not_checked"] == ["kube_image"], f"exit {code}, error {error}, {result['records']}"
 
+        def registry():
+            """Every image of a registry, over many pages from ECR and Inspector."""
+            _, result, error, code, calls = run(home, real, ["vulnerable", "-t", "lab", "--limit", "1000", "--bytes", "4194304"])
+            count = {r["status"]: r["count"] for r in result["by_type"]}
+            listed = sorted((r["platform"], r["tags"]) for r in result["records"] if r["platform"])
+            some = STORED // 2 - 1
+            first = result["records"][0]
+            return (code == 0 and count == {"vulnerable": some, "not_verified": STORED - 1 - some + 4} and listed == [("linux/amd64", ["v0"]), ("linux/arm64", ["v0"])] and "source" not in result["truncated"] and
+                    [first[k] for k in ("critical", "high", "medium", "other")] == [1, 2, 0, 1] and calls["ListCoverage"] > 1), f"exit {code}, error {error}, {count}, {listed}, {calls}, {result.get('sources')}"
+
+        def registry_about():
+            _, result, error, code, calls = run(home, real, ["vulnerable", "-t", "lab", "CVE-2026-1", "--limit", "1000", "--bytes", "4194304"])
+            return code == 0 and result["matched"] == len(result["records"]) == STORED // 2 - 1 and result["not_checked"] == ["ecr_image"], f"exit {code}, error {error}, {result['matched']}, {calls}, {result.get('sources')}"
+
+        def registry_throttled():
+            _, result, error, code, _ = run(home, real, ["vulnerable", "-t", "lab"], throttle=always)
+            return code == 1 and not result["records"] and result["not_checked"] == ["ecr_image"], f"exit {code}, error {error}, {result.get('sources')}"
+
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
                  for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates", "elb describe-load-balancers")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
@@ -472,12 +526,13 @@ def main():
             ("ecs describe-clusters", CALLS + 5, CALLS + 5, False), ("ecs describe-services", 12, 144, False),
             ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("eks describe-pod-identity-association", 5, 5, False),
             ("eks describe-addon", 5, 10, False), ("eks list-insights", 5, 10, False), ("eks describe-insight", 5, 5, False), ("s3api list-buckets", 5, 5, False),
+            ("ecr describe-repositories", CAP + 500, CAP, True), ("ecr describe-images", 5, STORED + 4, False), ("ecr describe-images", CALLS + 5, STORED + CALLS - 1, True),
             ("s3api get-public-access-block", CALLS + 5, CALLS, True), ("s3api get-bucket-policy-status", 5, 5, False), ("s3api get-bucket-acl", 5, 5, False),
             ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False),
             ("iam get-account-authorization-details", CAP + 500, CAP, True), ("compute-optimizer get-idle-recommendations", 100, 100, False),
             ("compute-optimizer get-idle-recommendations", 105, 100, True))]
-        cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog if not op["Given"]]
-        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ()), (outdated, ()), (vulnerable, ()), (vulnerable_throttled, ())]
+        cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog if not op["Lookup"]]
+        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ()), (outdated, ()), (vulnerable, ()), (vulnerable_throttled, ()), (registry, ()), (registry_about, ()), (registry_throttled, ())]
         cases = [c for c in cases if all(word in f"{c[0].__name__} {c[1]}" for word in sys.argv[1:])]
         failed = 0
         with ThreadPoolExecutor(max(2, os.cpu_count() // 3)) as pool:

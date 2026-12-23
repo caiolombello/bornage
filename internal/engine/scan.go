@@ -129,28 +129,43 @@ func (e *Engine) findings(ctx context.Context, t config.Target, repository, dige
 	if v.source, v.fixes = "ecr_basic", false; continuous || len(rows) > 0 {
 		v.source, v.fixes = "inspector", true
 	}
-	text := func(r report.Record, name string) string { s, _ := r.Get(name).(string); return s }
 	for _, r := range rows {
 		if text(r, "status") != "ACTIVE" { // suppressed by a rule of the account, or closed
 			continue
 		}
 		for _, p := range texts(r.Get("packages")) {
-			f := catalog.Vulnerability{ID: text(r, "id"), Severity: text(r, "severity")}
-			if parts := strings.Split(p, "|"); len(parts) == 4 {
-				f.Package, f.Installed, f.Fixed = parts[0], parts[1], strings.TrimPrefix(parts[3], "NotAvailable")
-				if parts[2] != "" {
-					f.Installed += "-" + parts[2]
-				}
-			} else {
-				f.Package = catalog.Withheld
-			}
-			v.found = append(v.found, f.Clean())
+			v.found = append(v.found, fromInspector(r, p))
 		}
 	}
 	for _, r := range plain {
 		v.found = append(v.found, catalog.Vulnerability{ID: text(r, "id"), Severity: text(r, "severity"), Package: text(r, "package"), Installed: text(r, "installed")}.Clean())
 	}
-	return v.clean(e, reply.Read, continuous), ""
+	if v.source == "ecr_basic" {
+		return v.clean(e, reply.Read, continuous), ""
+	}
+	// Inspector says ACTIVE and lists nothing for an image without a package,
+	// and also right after a push, before its findings show up. A finding that
+	// is closed proves that it recognized something.
+	if v = v.clean(e, len(rows) > 0, continuous); v.why == "nothing_recognized" && reply.Read {
+		v.why, v.doubt = "unconfirmed", "unconfirmed"
+	}
+	return v, ""
+}
+
+func text(r report.Record, name string) string { s, _ := r.Get(name).(string); return s }
+
+// fromInspector reads one package of a finding.
+func fromInspector(r report.Record, p string) catalog.Vulnerability {
+	f := catalog.Vulnerability{ID: text(r, "id"), Severity: text(r, "severity"), Aliases: texts(r.Get("aliases"))}
+	if parts := strings.Split(p, "|"); len(parts) == 4 {
+		f.Package, f.Installed, f.Fixed = parts[0], parts[1], strings.TrimPrefix(parts[3], "NotAvailable")
+		if parts[2] != "" {
+			f.Installed += "-" + parts[2]
+		}
+	} else {
+		f.Package = catalog.Withheld
+	}
+	return f.Clean()
 }
 
 func findingsQuery(inspector, basic *catalog.Op) string {
@@ -171,25 +186,51 @@ func (e *Engine) onPlatform(ctx context.Context, t config.Target, i *usedImage) 
 	if manifest == nil {
 		return "", false
 	}
+	list := members(*manifest)
+	if len(list) == 0 {
+		return "", false
+	}
+	for _, m := range list {
+		if m.system == i.platform {
+			return m.digest, false
+		}
+	}
+	return "", true
+}
+
+// member is one image on a list for several platforms. The variant is only
+// part of the platform, because nodes do not name one.
+type member struct{ digest, system, variant string }
+
+func members(manifest string) (out []member) {
 	var index struct {
 		Manifests []struct {
 			Digest   string `json:"digest"`
 			Platform struct {
 				OS           string `json:"os"`
 				Architecture string `json:"architecture"`
+				Variant      string `json:"variant"`
 			} `json:"platform"`
 		} `json:"manifests"`
 	}
-	if json.Unmarshal([]byte(*manifest), &index) != nil || len(index.Manifests) == 0 {
-		return "", false
+	if json.Unmarshal([]byte(manifest), &index) != nil {
+		return nil
 	}
 	for _, m := range index.Manifests {
-		if m.Platform.OS+"/"+m.Platform.Architecture == i.platform && catalog.IsDigest(m.Digest) {
-			return m.Digest, false
+		if system := m.Platform.OS + "/" + m.Platform.Architecture; catalog.IsDigest(m.Digest) && platformPattern.MatchString(system) {
+			if !variantPattern.MatchString(m.Platform.Variant) {
+				m.Platform.Variant = ""
+			}
+			out = append(out, member{m.Digest, system, m.Platform.Variant})
 		}
 	}
-	return "", true
+	return out
 }
+
+var (
+	platformPattern = regexp.MustCompile(`^[a-z0-9]{1,20}/[a-z0-9_]{1,20}$`)
+	variantPattern  = regexp.MustCompile(`^[a-z0-9.]{1,20}$`)
+)
 
 // oldestTrivy has the fixes for the known vulnerabilities of Trivy itself that
 // a hostile image or registry could use. It is also newer than the releases of
@@ -284,6 +325,8 @@ type trivyResult struct {
 		Installed string `json:"InstalledVersion"`
 		Fixed     string `json:"FixedVersion"`
 		Severity  string `json:"Severity"`
+		// Names that others gave to the same one, when the source has them.
+		Aliases []string `json:"VendorIDs"`
 	}
 }
 
@@ -310,7 +353,7 @@ func (e *Engine) scan(ctx context.Context, s *kubeState, i *usedImage, at string
 	r, code := look(false)
 	for _, part := range r.Results {
 		for _, f := range part.Vulnerabilities {
-			v.found = append(v.found, catalog.Vulnerability{ID: f.ID, Severity: f.Severity, Package: f.Package, Installed: f.Installed, Fixed: f.Fixed}.Clean())
+			v.found = append(v.found, catalog.Vulnerability{ID: f.ID, Severity: f.Severity, Package: f.Package, Installed: f.Installed, Fixed: f.Fixed, Aliases: f.Aliases}.Clean())
 		}
 	}
 	recognized := false

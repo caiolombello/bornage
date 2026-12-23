@@ -249,6 +249,24 @@ func TestOperatorReports(t *testing.T) {
 	}
 }
 
+// An examination that proves nothing about the whole image proves nothing about
+// one vulnerability either, unless it lists that one.
+func TestAboutOneInOldReports(t *testing.T) {
+	pod := runs("p", "n", "r.example/a:1", "r.example/a@"+digestA)
+	for name, c := range map[string]struct{ at, about, want string }{
+		"fresh, has it":     {today, "CVE-2026-1", "vulnerable"},
+		"fresh, has others": {today, "CVE-2026-2", ""},
+		"old, has it":       {"2026-09-01T00:00:00Z", "CVE-2026-1", "vulnerable"},
+		"old, has others":   {"2026-09-01T00:00:00Z", "CVE-2026-2", "scan_old 1"},
+	} {
+		res := imagesIn(t, "plain", Vulnerable{About: c.about}, kubernetes{"pods": pod, "nodes": oneNode, "vulnerabilityreports": said(digestA, c.at, debian, hole)}, nil)
+		doubt := strings.HasPrefix(c.want, "scan_old")
+		if (len(res.Records) == 1) != (c.want == "vulnerable") || doubt != slices.Contains(res.NotChecked, "kube_image") || doubt && !strings.Contains(res.Note, c.want) {
+			t.Error(name, res.Records, res.NotChecked, res.Note)
+		}
+	}
+}
+
 func TestImagesInUse(t *testing.T) {
 	ended := strings.Replace(runs("done", "n", "r.example/done:1", "r.example/done@"+digestA), "Running", "Succeeded", 1)
 	cron := func(name, image string, suspended bool) string {
@@ -285,14 +303,14 @@ func TestRegistryFindings(t *testing.T) {
 	}
 	basic := `,"basic":[{"id":"CVE-2026-1","severity":"HIGH","package":"libstdc++6","installed":"1:2~deb12u1"}]`
 	enhanced := func(status string) string {
-		return `,"enhanced":[{"id":"CVE-2026-1","severity":"HIGH","status":"` + status + `","packages":["@a/b|1.0||2.0","c|1|r|NotAvailable"]}]`
+		return `,"enhanced":[{"id":"CVE-2026-1","severity":"HIGH","status":"` + status + `","packages":["@a/b|1.0||2.0","c|1|r|NotAvailable"],"aliases":["GHSA-aaaa-bbbb-cccc"]}]`
 	}
 	for name, c := range map[string]struct {
 		first, manifest, second string // !code is a failure
 		want                    string
 	}{
 		"inspector":           {answer("ACTIVE", enhanced("ACTIVE")), "", "", "vulnerable 1 1 inspector digest -"},
-		"inspector clean":     {answer("ACTIVE", ""), "", "", "none_known 0 0 inspector digest -"},
+		"inspector, nothing":  {answer("ACTIVE", ""), "", "", "not_verified - - inspector digest unconfirmed"},
 		"closed":              {answer("ACTIVE", enhanced("CLOSED")), "", "", "none_known 0 0 inspector digest -"},
 		"basic":               {answer("COMPLETE", basic), "", "", "vulnerable 1 - ecr_basic digest -"},
 		"basic clean":         {answer("COMPLETE", ""), "", "", "none_known 0 - ecr_basic digest -"},
@@ -305,7 +323,7 @@ func TestRegistryFindings(t *testing.T) {
 		"another shape":       {`{"status":"ACTIVE"}`, "", "", "not_verified - - ecr digest invalid_response"},
 		"never scanned":       {"!not_scanned", "null", "", "not_verified - - ecr digest not_scanned"},
 		"several platforms":   {"!not_scanned", index, answer("ACTIVE", enhanced("ACTIVE")), "vulnerable 1 1 inspector digest -"},
-		"unsupported, a list": {answer("UNSUPPORTED_IMAGE", ""), index, answer("ACTIVE", ""), "none_known 0 0 inspector digest -"},
+		"unsupported, a list": {answer("UNSUPPORTED_IMAGE", ""), index, answer("ACTIVE", enhanced("SUPPRESSED")), "none_known 0 0 inspector digest -"},
 		"platform not listed": {"!not_scanned", strings.Replace(index, "amd64", "s390x", 1), "", "not_verified - - ecr digest multi_platform_unknown"},
 		"manifest denied":     {"!not_scanned", "!access_denied", "", "not_verified - - ecr digest multi_platform_unknown"},
 		"denied":              {"!access_denied", "", "", "not_verified - - ecr digest access_denied"},

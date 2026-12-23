@@ -2,6 +2,7 @@ package fixture
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -53,14 +54,99 @@ func scanFindings(a Account, repository, digest string) any {
 			enhanced("CVE-2026-5555", "CRITICAL", "SUPPRESSED", obj{"name": "curl", "version": "8.5.0"}),
 			enhanced("CVE-2026-6666", "MEDIUM", "ACTIVE", obj{"name": "setuptools", "version": "70.0.0", "fixedInVersion": "NotAvailable"})}})
 	case "data/report@" + Digest("report on linux/arm64"):
-		return answer("ACTIVE", obj{"imageScanCompletedAt": "2026-10-05T03:00:00.123000-03:00", "enhancedFindings": list{}})
+		return answer("ACTIVE", obj{"imageScanCompletedAt": "2026-10-05T03:00:00.123000-03:00", "enhancedFindings": list{enhanced("CVE-2026-5555", "LOW", "CLOSED", obj{"name": "curl", "version": "8.5.0"})}})
+	case "data/report@" + Digest("report on linux/amd64"):
+		return answer("ACTIVE", obj{"imageScanCompletedAt": "2026-10-05T03:00:00.123000-03:00", "enhancedFindings": list{
+			enhanced("CVE-2026-4444", "HIGH", "ACTIVE", obj{"name": "curl", "version": "8.5.0", "fixedInVersion": "8.11.1"})}})
 	}
 	return Missing{"ScanNotFoundException"}
 }
 
-func imageIndex(repository, digest string) any {
+// stored is what the registry keeps: an image, a list of images for several
+// platforms with an attestation, an old image that Inspector gave up, and a
+// chart, which is no image. ECR says nothing about scans that Inspector does.
+func stored(a Account) obj {
+	image := func(repository, digest, pushed, media, artifact string, tags ...any) obj {
+		return obj{"registryId": a.ID, "repositoryName": repository, "imageDigest": digest, "imageTags": tags, "imageSizeInBytes": 7340032, "imagePushedAt": pushed, "imageManifestMediaType": media, "artifactMediaType": artifact, "imageStatus": "ACTIVE"}
+	}
+	const manifest, config = "application/vnd.oci.image.manifest.v1+json", "application/vnd.oci.image.config.v1+json"
+	deployer := image("tools/deployer", Digest(Registry+"/tools/deployer:1.4"), "2026-09-01T09:00:00.123000-03:00", manifest, config, "1.4", "stable")
+	deployer["lastRecordedPullTime"] = "2026-10-04T09:00:00.123000-03:00"
+	report := image("data/report", Digest(Registry+"/data/report:2026.03"), "2026-09-02T09:00:00.123000-03:00", "application/vnd.oci.image.index.v1+json", "", "2026.03")
+	return obj{"imageDetails": list{deployer, report,
+		image("data/report", Digest("report on linux/amd64"), "2026-09-02T09:00:00.123000-03:00", manifest, config),
+		image("data/report", Digest("report on linux/arm64"), "2026-09-02T09:00:00.123000-03:00", manifest, config),
+		image("data/report", Digest("report on unknown/unknown"), "2026-09-02T09:00:00.123000-03:00", manifest, config),
+		image("shop/legacy", Digest("legacy"), "2024-02-01T09:00:00.123000-03:00", "application/vnd.docker.distribution.manifest.v2+json", "application/vnd.docker.container.image.v1+json", "2024.02"),
+		image("shop/legacy", Digest("chart"), "2024-02-01T09:00:00.123000-03:00", manifest, "application/vnd.cncf.helm.config.v1+json", "chart-1.0.0")}}
+}
+
+func repositories(a Account) obj {
+	rows := list{}
+	for _, name := range []string{"data/report", "shop/legacy", "tools/deployer"} {
+		rows = append(rows, obj{"repositoryArn": "arn:aws:ecr:" + a.Region + ":" + a.ID + ":repository/" + name, "registryId": a.ID, "repositoryName": name, "repositoryUri": a.ID + ".dkr.ecr." + a.Region + ".amazonaws.com/" + name,
+			"createdAt": "2024-02-01T09:00:00.123000-03:00", "imageTagMutability": "MUTABLE", "imageScanningConfiguration": obj{"scanOnPush": false}, "encryptionConfiguration": obj{"encryptionType": "AES256"}})
+	}
+	return obj{"repositories": rows}
+}
+
+func storedARN(a Account, repository, digest string) string {
+	return "arn:aws:ecr:" + a.Region + ":" + a.ID + ":repository/" + repository + "/" + digest
+}
+
+// coverage is what Amazon Inspector says about each of them.
+func coverage(a Account) obj {
+	row := func(repository, digest, status, reason string, tags ...any) obj {
+		return obj{"resourceType": "AWS_ECR_CONTAINER_IMAGE", "resourceId": storedARN(a, repository, digest), "accountId": a.ID, "scanType": "PACKAGE", "scanStatus": obj{"statusCode": status, "reason": reason},
+			"lastScannedAt": "2026-10-05T03:00:00.123000-03:00", "resourceMetadata": obj{"ecrRepository": obj{"name": repository, "scanFrequency": "CONTINUOUS_SCAN"}, "ecrImage": obj{"tags": tags, "inUseCount": 1, "lastInUseAt": "2026-10-05T03:00:00.123000-03:00"}}}
+	}
+	return obj{"coveredResources": list{row("tools/deployer", Digest(Registry+"/tools/deployer:1.4"), "ACTIVE", "SUCCESSFUL", "1.4", "stable"),
+		row("data/report", Digest(Registry+"/data/report:2026.03"), "INACTIVE", "UNSUPPORTED_MEDIA_TYPE", "2026.03"),
+		row("data/report", Digest("report on linux/amd64"), "ACTIVE", "SUCCESSFUL"), row("data/report", Digest("report on linux/arm64"), "ACTIVE", "SUCCESSFUL"),
+		row("data/report", Digest("report on unknown/unknown"), "INACTIVE", "UNSUPPORTED_MEDIA_TYPE"), row("shop/legacy", Digest("legacy"), "INACTIVE", "SCAN_ELIGIBILITY_EXPIRED", "2024.02")}}
+}
+
+func findingCounts(a Account) obj {
+	row := func(repository, digest string, high, medium, all int) obj {
+		return obj{"awsEcrContainerAggregation": obj{"resourceId": storedARN(a, repository, digest), "imageSha": digest, "repository": repository, "accountId": a.ID, "severityCounts": obj{"all": all, "critical": 0, "high": high, "medium": medium}}}
+	}
+	return obj{"aggregationType": "AWS_ECR_CONTAINER", "responses": list{row("tools/deployer", Digest(Registry+"/tools/deployer:1.4"), 1, 1, 3), row("data/report", Digest("report on linux/amd64"), 1, 0, 1)}}
+}
+
+// findingsNamed applies the filter of list-findings.
+func findingsNamed(a Account, criteria string) obj {
+	var filter map[string][]struct{ Comparison, Value string }
+	_ = json.Unmarshal([]byte(criteria), &filter)
+	row := func(repository, digest, id, severity, alias string, packages obj) obj {
+		return obj{"findingArn": Secret, "awsAccountId": a.ID, "type": "PACKAGE_VULNERABILITY", "description": Secret, "title": Secret, "severity": severity, "status": "ACTIVE",
+			"resources":                   list{obj{"type": "AWS_ECR_CONTAINER_IMAGE", "id": storedARN(a, repository, digest), "details": obj{"awsEcrContainerImage": obj{"repositoryName": repository, "imageHash": digest, "pushedAt": "2026-09-02T09:00:00.123000-03:00"}}}},
+			"packageVulnerabilityDetails": obj{"vulnerabilityId": id, "relatedVulnerabilities": list{alias}, "referenceUrls": list{Secret}, "vulnerablePackages": list{packages}}}
+	}
+	matches := func(field, value string) bool {
+		for _, m := range filter[field] {
+			if value == m.Value || m.Comparison == "PREFIX" && strings.HasPrefix(value, m.Value) {
+				return true
+			}
+		}
+		return len(filter[field]) == 0
+	}
+	rows := list{}
+	for _, f := range []obj{
+		row("tools/deployer", Digest(Registry+"/tools/deployer:1.4"), "CVE-2026-4444", "HIGH", "GHSA-aaaa-bbbb-cccc", obj{"name": "curl", "version": "8.5.0", "release": "1.amzn2023", "fixedInVersion": "0:8.11.1-4.amzn2023", "filePath": Secret}),
+		row("tools/deployer", Digest(Registry+"/tools/deployer:1.4"), "CVE-2026-6666", "MEDIUM", "", obj{"name": "setuptools", "version": "70.0.0", "fixedInVersion": "NotAvailable"}),
+		row("data/report", Digest("report on linux/amd64"), "CVE-2026-4444", "HIGH", "GHSA-aaaa-bbbb-cccc", obj{"name": "curl", "version": "8.5.0", "fixedInVersion": "8.11.1"}),
+	} {
+		details := f["packageVulnerabilityDetails"].(obj)
+		if matches("awsAccountId", a.ID) && matches("vulnerabilityId", details["vulnerabilityId"].(string)) && matches("relatedVulnerabilities", details["relatedVulnerabilities"].(list)[0].(string)) {
+			rows = append(rows, f)
+		}
+	}
+	return obj{"findings": rows}
+}
+
+func imageIndex(repository string, digests []string) any {
 	images := list{}
-	if repository == "data/report" && digest == Digest(Registry+"/data/report:2026.03") {
+	if digest := Digest(Registry + "/data/report:2026.03"); repository == "data/report" && slices.Contains(digests, "imageDigest="+digest) {
 		member := func(system, architecture string) obj {
 			return obj{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": Digest("report on " + system + "/" + architecture), "platform": obj{"os": system, "architecture": architecture}}
 		}
@@ -83,6 +169,8 @@ func Scan(image, platform string, packages bool) (any, string) {
 		return obj{"SchemaVersion": 2, "ArtifactName": image, "Metadata": obj{"OS": obj{"Family": "wolfi", "Name": "1"}, "ImageConfig": obj{"config": obj{"Env": list{"TOKEN=" + Secret}}}}, "Results": list{r}}
 	}
 	switch {
+	case image == Registry+"/shop/legacy@"+Digest("legacy") && platform == "":
+		return result(obj{"VulnerabilityID": "CVE-2024-8888", "PkgName": "libexpat", "InstalledVersion": "2.5.0", "FixedVersion": "2.6.3", "Severity": "CRITICAL", "Title": Secret, "VendorIDs": list{"GHSA-dddd-eeee-ffff"}}), ""
 	case platform != "linux/arm64":
 		return nil, "remote error: no child with platform " + platform + " in index"
 	case image == "registry.example/monitoring/agent@"+Digest("registry.example/monitoring/agent"):

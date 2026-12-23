@@ -40,6 +40,8 @@ var (
 
 	ErrAbout = errors.New("name one image such as nginx:1.29, one digest, or one vulnerability such as CVE-2025-30204")
 
+	ErrScan = errors.New("--scan on a target examines one image, name it")
+
 	ErrWithin = errors.New("--within takes 0 to 3650 days")
 
 	ErrFindings       = errors.New("not a file that exposed --save wrote")

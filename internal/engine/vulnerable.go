@@ -14,7 +14,8 @@ import (
 	"github.com/caiolombello/bornage/internal/report"
 )
 
-// Vulnerable asks about the images that run in a cluster.
+// Vulnerable asks about the images that run in a cluster, or that a registry
+// keeps.
 type Vulnerable struct {
 	About string // one image or one vulnerability, everything when empty
 	Scan  bool   // also examine with the local Trivy what nothing else did
@@ -34,6 +35,9 @@ const (
 	// staleDays is how old an examination without findings can be. New
 	// vulnerabilities come out every day, so an old one proves nothing.
 	staleDays = 7
+	// discontinued starts the name of the finding with which Amazon Inspector
+	// says that an operating system gets no more fixes.
+	discontinued = "IN-DISCONTINUED"
 	// shownUsers limits who is named next to an image.
 	shownUsers = 5
 )
@@ -44,6 +48,7 @@ type usedImage struct {
 	ref      string // as the pod names it, with the digest when known
 	platform string // empty when the node is not known
 	users    []string
+	kept     *kept // what the registry says, for an image that is not from a cluster
 	verdict  verdict
 }
 
@@ -59,13 +64,15 @@ type verdict struct {
 	// examined, and why says what is missing otherwise.
 	known bool
 	why   string
-	cut   bool // there is more than was read
-	fixes bool // the source says which version has the fix
+	doubt string         // why the absence of one vulnerability would prove nothing
+	cut   bool           // there is more than was read
+	fixes bool           // the source says which version has the fix
+	tally map[string]int // counts by severity, from a source that was not asked for more
 }
 
 func (v verdict) status() string {
 	switch {
-	case len(v.found) > 0:
+	case len(v.found) > 0 || len(v.tally) > 0:
 		return vulnerable
 	case v.known:
 		return noneKnown
@@ -73,28 +80,57 @@ func (v verdict) status() string {
 	return notVerified
 }
 
-// clean decides whether an examination without findings proves anything.
+// clean decides whether an examination without findings proves anything. The
+// same reasons decide it for one vulnerability that is not among the findings.
 func (v verdict) clean(e *Engine, recognized, continuous bool) verdict {
+	v.ended = v.ended || slices.ContainsFunc(v.found, func(f catalog.Vulnerability) bool { return strings.HasPrefix(f.ID, discontinued) })
 	switch {
-	case len(v.found) > 0:
 	case v.cut:
-		v.why = "incomplete"
-	case !recognized:
-		v.why = "nothing_recognized"
+		v.doubt = "incomplete"
+	case !recognized && len(v.found)+len(v.tally) == 0:
+		v.doubt = "nothing_recognized"
 	case v.ended: // the databases stop listing what is not fixed anymore
-		v.why = "os_ended"
+		v.doubt = "os_ended"
 	case !continuous && !catalog.Fresh(v.at, e.now(), staleDays):
-		v.why = "scan_old"
-	default:
-		v.known = true
+		v.doubt = "scan_old"
+	}
+	if len(v.found)+len(v.tally) == 0 {
+		v.known, v.why = v.doubt == "", v.doubt
 	}
 	return v
+}
+
+// about keeps the findings with one name. Without any, the answer is only
+// worth something when nothing speaks against it.
+func (v verdict) about(id string) verdict {
+	if v.status() == notVerified {
+		return v
+	}
+	var found []catalog.Vulnerability
+	for _, f := range v.found {
+		if f.Is(id) {
+			found = append(found, f)
+		}
+	}
+	if v.found = found; len(found) == 0 {
+		v.known, v.why = v.doubt == "", v.doubt
+	}
+	return v
+}
+
+func onlyAbout(images []*usedImage, about string) {
+	if catalog.IsAdvisory(about) {
+		for _, i := range images {
+			i.verdict = i.verdict.about(about)
+		}
+	}
 }
 
 // VulnerableOperations returns what the command reads from AWS, for policy
 // generation.
 func VulnerableOperations() []*catalog.Op {
-	return []*catalog.Op{catalog.Lookup("inspector_finding"), catalog.Lookup("image_index")}
+	return []*catalog.Op{catalog.Lookup("inspector_finding"), catalog.Lookup("image_index"), catalog.Lookup("image_coverage"), catalog.Lookup("image_counts"),
+		catalog.Lookup("image_vulnerability"), catalog.Find(listRepositories), catalog.Find(listImages)}
 }
 
 // Vulnerable lists the images in use with their known vulnerabilities, or the
@@ -135,8 +171,10 @@ func (e *Engine) vulnerableIn(ctx context.Context, k config.Cluster, in Vulnerab
 	}
 	if len(images) > 0 {
 		g.reads = append(g.reads, e.fromOperator(ctx, k, images))
+		onlyAbout(images, in.About)
 		if source, asked := e.fromECR(ctx, s, images); asked {
 			g.reads = append(g.reads, source)
+			onlyAbout(images, in.About)
 		}
 	}
 	scanner := ""
@@ -144,6 +182,7 @@ func (e *Engine) vulnerableIn(ctx context.Context, k config.Cluster, in Vulnerab
 		var source report.Source
 		source, scanner = e.fromTrivy(ctx, s, images)
 		g.reads = append(g.reads, source)
+		onlyAbout(images, in.About)
 	}
 	g.account(&res)
 	res.Observed = total
@@ -380,7 +419,7 @@ func detail(res *report.Result, images []*usedImage, about string) {
 	seen := map[string]bool{}
 	for _, i := range images {
 		for _, f := range i.verdict.found {
-			if advisory && f.ID != about {
+			if advisory && !f.Is(about) {
 				continue
 			}
 			if key := fmt.Sprint(i.ref, " ", i.platform, f); !seen[key] {
@@ -399,7 +438,9 @@ func detail(res *report.Result, images []*usedImage, about string) {
 		count[l.f.Severity]++
 		row := report.Record{{Name: "id", Value: l.f.ID}, {Name: "severity", Value: l.f.Severity}, {Name: "package", Value: maybe(l.f.Package)},
 			{Name: "installed", Value: maybe(l.f.Installed)}, {Name: "fixed_in", Value: maybe(l.f.Fixed)}, {Name: "image", Value: l.image.shown()}, {Name: "platform", Value: maybe(l.image.platform)}}
-		if advisory {
+		if l.image.kept != nil {
+			row = append(row, l.image.kept.cells(l.image, advisory)...)
+		} else if advisory {
 			row = append(row, report.Cell{Name: "used_by", Value: l.image.users[:min(len(l.image.users), shownUsers)]}, report.Cell{Name: "used_by_count", Value: len(l.image.users)})
 		}
 		res.Records = append(res.Records, row)
@@ -415,6 +456,9 @@ func detail(res *report.Result, images []*usedImage, about string) {
 func (i *usedImage) shown() string {
 	if i.Path == "" {
 		return catalog.Withheld
+	}
+	if i.kept != nil { // the scope says which registry
+		return i.Path
 	}
 	return i.Written()
 }
@@ -444,7 +488,14 @@ func imageNotes(images []*usedImage, in Vulnerable, scanner string) string {
 		}
 		slices.Sort(reasons)
 		notes = append(notes, fmt.Sprintf("%d of %d images were not verified (%s). That does not mean they have no vulnerabilities.", n, len(images), strings.Join(reasons, ", ")))
-		if !in.Scan {
+		if why["unconfirmed"] > 0 {
+			notes = append(notes, "Unconfirmed means that Amazon Inspector lists nothing. It does so too when it recognized nothing in an image, and for some minutes after a push.")
+		}
+		if stored := images[0].kept != nil; stored && !in.Scan && (in.About == "" || catalog.IsAdvisory(in.About)) {
+			notes = append(notes, "Trivy on this machine can examine one that you name, with --scan or scan: true.")
+		} else if stored && !in.Scan {
+			notes = append(notes, "Trivy on this machine can examine them, with --scan or scan: true. It downloads the images.")
+		} else if !in.Scan {
 			notes = append(notes, "Trivy on this machine can examine them, with --scan or scan: true. It downloads the images and installs nothing in the cluster.")
 		} else if why["scan_old"] > 0 {
 			notes = append(notes, fmt.Sprintf("An examination older than %d days proves nothing, and neither does one with such an old database.", staleDays))

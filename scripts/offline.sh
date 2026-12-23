@@ -45,4 +45,6 @@ show trace -c platform deployment/shop/web
 show exposed -c platform
 show vulnerable -c platform --scan
 show vulnerable -c platform CVE-2026-4444
+show vulnerable -t lab-east
+show vulnerable -t lab-east CVE-2026-4444
 show outdated -t lab-east

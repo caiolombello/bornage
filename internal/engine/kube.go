@@ -361,6 +361,9 @@ func (e *Engine) TraceCluster(ctx context.Context, clusters []config.Cluster, in
 		rows, sources := e.readEstate(ctx, s, ops, &lists{})
 		g := newGraph(ops, rows, sources)
 		s.join(g)
+		if s.target != nil {
+			g.block = func() *blockade { return e.blockade(ctx, *s.target) }
+		}
 		g.reads = append(extra, g.reads...)
 		res.Note = strings.TrimSpace(s.doubt(g))
 		return g
@@ -385,7 +388,7 @@ var (
 	rbac        = append([]string{"kube clusterroles", "kube roles", "kube serviceaccounts"}, bindingOps...)
 	inbound     = []string{"kube services", "kube ingresses", "kube gateways"}
 	routing     = append([]string{"kube endpointslices", "kube httproutes"}, inbound...)
-	inboundAWS  = append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners", classicList, owners[0], kubeNodes}, network...)
+	inboundAWS  = append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners", classicList, owners[0], kubeNodes}, slices.Concat(network, vpcBlocks)...)
 	workloadAWS = []string{roleDetails, podIdentity, owners[0], kubeNodes}
 )
 
@@ -404,7 +407,7 @@ var clusterRules = []exposedRule{
 }
 
 const (
-	clusterNote = "Describes what the cluster is configured to allow, which can be intended. bornage does not check VPC Block Public Access, firewalls outside AWS, ports that a pod opens directly on its node, admission controllers or the policies that Cilium or Calico add. " +
+	clusterNote = "Describes what the cluster is configured to allow, which can be intended. bornage does not check firewalls outside AWS, ports that a pod opens directly on its node, admission controllers or the policies that Cilium or Calico add. " +
 		"A workload without a role can often still use the one of its node."
 	unlinkedNote = " A load balancer with a host name can only be judged when the cluster is linked to its AWS target in the config."
 )
@@ -441,6 +444,9 @@ func (e *Engine) exposedCluster(ctx context.Context, k config.Cluster, types []s
 	}
 	res.Note = clusterNote
 	x := &exposure{lists: &lists{}, sources: map[string]report.Source{}, index: map[node]report.Record{}, k: s}
+	if s.target != nil {
+		x.account = s.target.Account
+	}
 	names := func(r exposedRule) []string { return r.reads() }
 	var ops []*catalog.Op
 	for _, op := range clusterOps() {
@@ -466,6 +472,7 @@ func (e *Engine) exposedCluster(ctx context.Context, k config.Cluster, types []s
 	x.readAccess()
 	s.gather(x)
 	x.judge(rules, &res)
+	res.Note += x.blockNote()
 	if slices.ContainsFunc(x.found, func(r report.Record) bool { return r.Get("cluster_access") != nil }) {
 		res.Note += clusterAccessNote
 	}

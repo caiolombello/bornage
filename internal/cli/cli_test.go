@@ -60,7 +60,7 @@ func TestDeniedBeforeAnythingStarts(t *testing.T) {
 		{"exposed", "-t", "lab-east", "kube_admin"}, {"exposed", "-c", "platform", "--save", "x.json"}, {"exposed", "-c", "platform", "--since", "x.json"}, {"exposed", "-c", "DO_NOT_PRINT"},
 		{"doctor", "-c", "platform"}, {"doctor", "--live", "-c", "DO_NOT_PRINT"}, {"mcp", "-c", "DO_NOT_PRINT"}, {"policy", "--kubernetes", "--trace"}, {"policy", "--kubernetes", "-t", "lab-east"},
 		{"unused", "-c", "platform"}, {"expiring", "-c", "platform"}, {"snapshot", "-c", "platform", "x.json"},
-		{"vulnerable"}, {"vulnerable", "-t", "lab-east"}, {"vulnerable", "-c", "platform", "--scan=DO_NOT_PRINT"}, {"vulnerable", "-c", "platform", "--severity=high"}, {"vulnerable", "-c", "platform", "a b"},
+		{"vulnerable"}, {"vulnerable", "-t", "lab-east", "-c", "platform"}, {"vulnerable", "-t", "lab-east", "--scan"}, {"vulnerable", "-t", "lab-east", "--scan", "CVE-2026-1"}, {"vulnerable", "-t", "lab-east", "a b"}, {"vulnerable", "-t", "DO_NOT_PRINT"}, {"vulnerable", "-c", "platform", "--scan=DO_NOT_PRINT"}, {"vulnerable", "-c", "platform", "--severity=high"}, {"vulnerable", "-c", "platform", "a b"},
 		{"vulnerable", "-c", "platform", "nginx", "redis"}, {"vulnerable", "-c", "platform", "--", "--privileged"}, {"vulnerable", "-c", "platform", "--scan", "--timeout", "6m"}, {"vulnerable", "-c", "DO_NOT_PRINT"},
 		{"outdated"}, {"outdated", "-c", "platform"}, {"outdated", "-t", "lab-east", "bucket"}, {"policy", "--kubernetes", "--vulnerable"}, {"policy", "--kubernetes", "--outdated"},
 		{"DO_NOT_PRINT"}, {"--DO_NOT_PRINT"}, {"config", "init"},
@@ -228,6 +228,8 @@ func TestLocalCommands(t *testing.T) {
 		"eks:DescribeAddonVersions":                  {"policy", "--outdated"},
 		`"eks:ListInsights"`:                         {"policy", "-t", "lab-east"},
 		"ecr:DescribeImageScanFindings":              {"policy", "--vulnerable"},
+		"inspector2:ListFindingAggregations":         {"policy", "--vulnerable"},
+		"ecr:DescribeRepositories":                   {"policy", "--vulnerable"},
 		`"vulnerabilityreports"`:                     {"policy", "--kubernetes"},
 		"vulnerabilityreports":                       {"__complete", "kube", ""},
 		"iam:GetAccountAuthorizationDetails":         {"policy", "--exposed", "--optional"},
@@ -249,7 +251,7 @@ func TestLocalCommands(t *testing.T) {
 	// Nobody gets the optional permissions without asking for them.
 	for _, args := range [][]string{{"policy"}, {"policy", "--trace", "--exposed", "--expiring"}, {"policy", "--operation", "ec2 describe-vpcs", "--optional"}} {
 		var out, errs bytes.Buffer
-		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || strings.Contains(out.String(), "iam:") || strings.Contains(out.String(), "compute-optimizer:") || strings.Contains(out.String(), "ecr:") || !strings.Contains(out.String(), "ec2:") {
+		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || strings.Contains(out.String(), "iam:") || strings.Contains(out.String(), "compute-optimizer:") || strings.Contains(out.String(), "ecr:DescribeImageScanFindings") || strings.Contains(out.String(), "ecr:BatchGetImage") || strings.Contains(out.String(), "inspector2:") || !strings.Contains(out.String(), "ec2:") {
 			t.Errorf("%v: exit %d %s", args, code, out.String())
 		}
 	}

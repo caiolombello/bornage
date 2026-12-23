@@ -94,9 +94,9 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
   <h2>Limits it holds</h2>
   <p class="intro">A dedicated read-only IAM role is still your main control. bornage prints the policy for it with <code>bornage policy</code>.</p>
   <ul class="rules">
-    <li><strong>Forty-eight AWS operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and their listeners, scaling groups, databases, certificates, functions, ECS, EKS, buckets, snapshots, images, IAM roles and metric alarms. Nothing else runs.</li>
+    <li><strong>Fifty-two AWS operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and their listeners, scaling groups, databases, certificates, functions, ECS, EKS, buckets, snapshots, images, container registries, IAM roles and metric alarms. Nothing else runs.</li>
     <li><strong>Twenty kinds in a cluster.</strong> Workloads and their images, nodes, services, ingresses, service accounts and what they may do. A trace goes from the load balancer to the workload and its IAM role. Secrets and ConfigMaps have no entry.</li>
-    <li><strong>No good news without proof.</strong> The vulnerable command lists the images in use with their known vulnerabilities and fixes, from the Trivy Operator, Amazon Inspector or a scan on your machine. An image nobody examined is called not verified, never clean.</li>
+    <li><strong>No good news without proof.</strong> The vulnerable command lists the images that run in a cluster or sit in Amazon ECR with their known vulnerabilities and fixes, from the Trivy Operator, Amazon Inspector or a scan on your machine. An image nobody examined is called not verified, never clean.</li>
     <li><strong>Declared fields only.</strong> Lambda environment variables, free-text descriptions and every tag except Name are dropped before bornage sees them.</li>
     <li><strong>No passthrough.</strong> Profiles, endpoints and AWS flags cannot be set from the command line. SQL is parsed and written again.</li>
     <li><strong>Doubt stays visible.</strong> The unused command lists what nothing uses and its price, the exposed command what is open to the internet and with which role, and the expiring command what ends soon. All three name the types they could not judge.</li>

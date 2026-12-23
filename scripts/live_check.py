@@ -136,8 +136,8 @@ def main():
 
     failed = 0
     with ThreadPoolExecutor(4) as pool:
-        # An operation with "Given" needs a name from another answer.
-        for differs, line in pool.map(compare, [op for op in catalog if not op["Given"]]):
+        # Nobody can ask for a lookup alone, and some need a name from another answer.
+        for differs, line in pool.map(compare, [op for op in catalog if not op["Lookup"]]):
             failed += differs
             print(line, flush=True)
     return bool(failed)

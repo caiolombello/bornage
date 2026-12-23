@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -52,15 +53,22 @@ func TestParseImage(t *testing.T) {
 }
 
 func TestVulnerabilityIsCleaned(t *testing.T) {
-	for in, want := range map[Vulnerability]Vulnerability{
-		{"CVE-2025-1", "CRITICAL", "@scope/name", "1:2.3~deb12u1", "4.5.2, 5.2.2"}: {"CVE-2025-1", "critical", "@scope/name", "1:2.3~deb12u1", "4.5.2, 5.2.2"},
-		{"GHSA-aaaa-bbbb-cccc", "Negligible", "libstdc++6", " 1 ", ""}:             {"GHSA-aaaa-bbbb-cccc", "low", "libstdc++6", "1", ""},
-		{"TEMP-0517018-A83CE6", "UNTRIAGED", "", "", ""}:                           {"TEMP-0517018-A83CE6", "unknown", "", "", ""},
-		{"ignore this", "high; rm", "a b", "$(id)", "now\nrun this"}:               {Withheld, "unknown", Withheld, Withheld, Withheld},
+	v := func(id, severity, pkg, installed, fixed string, aliases ...string) Vulnerability {
+		return Vulnerability{ID: id, Severity: severity, Package: pkg, Installed: installed, Fixed: fixed, Aliases: aliases}
+	}
+	for _, c := range []struct{ in, want Vulnerability }{
+		{v("CVE-2025-1", "CRITICAL", "@scope/name", "1:2.3~deb12u1", "4.5.2, 5.2.2"), v("CVE-2025-1", "critical", "@scope/name", "1:2.3~deb12u1", "4.5.2, 5.2.2")},
+		{v("GHSA-aaaa-bbbb-cccc", "Negligible", "libstdc++6", " 1 ", ""), v("GHSA-aaaa-bbbb-cccc", "low", "libstdc++6", "1", "")},
+		{v("TEMP-0517018-A83CE6", "UNTRIAGED", "", "", ""), v("TEMP-0517018-A83CE6", "unknown", "", "", "")},
+		{v("ignore this", "high; rm", "a b", "$(id)", "now\nrun this"), v(Withheld, "unknown", Withheld, Withheld, Withheld)},
+		{v("CVE-2025-1", "LOW", "a", "1", "", "GHSA-aaaa-bbbb-cccc", "CVE-2025-1", "run this", "GHSA-aaaa-bbbb-cccc"), v("CVE-2025-1", "low", "a", "1", "", "GHSA-aaaa-bbbb-cccc")},
 	} {
-		if got := in.Clean(); got != want {
-			t.Errorf("%v: %v", in, got)
+		if got := c.in.Clean(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%v: %v", c.in, got)
 		}
+	}
+	if known := v("CVE-2025-1", "low", "a", "1", "", "GHSA-aaaa-bbbb-cccc"); !known.Is("GHSA-aaaa-bbbb-cccc") || !known.Is("CVE-2025-1") || known.Is("CVE-2025-10") {
+		t.Error("wrong idea of the same vulnerability")
 	}
 	for s, want := range map[string]bool{"CVE-2025-30204": true, "GHSA-mh63-6h87-95cp": true, "nginx": false, "my-app": false, "Registry.example/a": false, "": false} {
 		if IsAdvisory(s) != want {
@@ -110,7 +118,10 @@ func TestRunningImages(t *testing.T) {
 func TestLookups(t *testing.T) {
 	for i := range Lookups {
 		op := &Lookups[i]
-		if Lookup(op.Node) != op || len(op.Given) != 2 || len(op.Steps) > 0 || op.Action == "" || Find(op.Name()) != nil {
+		// The registry behind the filter is told by an argument, or by the
+		// account that bornage writes into the filter itself.
+		narrowed := len(op.Given) == 2 || op.Owner != "" && (len(op.Given) == 1 || strings.Contains(strings.Join(op.Extra, ""), "{account}"))
+		if Lookup(op.Node) != op || !narrowed || len(op.Steps) > 0 || op.Action == "" || Find(op.Name()) != nil {
 			t.Errorf("%s: unusable", op.Name())
 		}
 	}

@@ -70,7 +70,7 @@ func call(t *testing.T, cs *mcp.ClientSession, tool, args string) (string, bool)
 func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	cs := connect(t, "lab-east")
 	tools, err := cs.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 8 {
+	if err != nil || len(tools.Tools) != 9 {
 		t.Fatal(err, len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {
@@ -81,7 +81,7 @@ func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	}
 	// Without a Steampipe connection there is nothing for the SQL tool to do.
 	tools, err = connect(t, "expired").ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 7 {
+	if err != nil || len(tools.Tools) != 8 {
 		t.Fatal(err)
 	}
 }
@@ -227,6 +227,8 @@ func TestCallsForClusters(t *testing.T) {
 		{"bornage_vulnerable", `{"clusters":["platform"],"scan":true}`, `Trivy 0.77.0 used its database`},
 		{"bornage_vulnerable", `{"clusters":["platform"],"about":"CVE-2026-4444"}`, `"fixed_in":"0:8.11.1-4.amzn2023"`},
 		{"bornage_vulnerable", `{"clusters":["wrong-uid","platform"]}`, `"cluster_mismatch"`},
+		{"bornage_vulnerable", `{"targets":["lab-east"]}`, `"type":"ecr_image","status":"vulnerable","count":2`},
+		{"bornage_vulnerable", `{"targets":["lab-east"],"about":"GHSA-aaaa-bbbb-cccc"}`, `"platform":"linux/amd64"`},
 		{"bornage_outdated", `{"targets":["lab-east"],"types":["eks_addon"]}`, `"default_version":"v1.12.10-eksbuild.1"`},
 		{"bornage_exposed", `{"targets":["lab-east"],"types":["bucket"]}`, `"why":"public through bucket policy"`},
 	} {
@@ -249,6 +251,9 @@ func TestCallsForClusters(t *testing.T) {
 		{"bornage_exposed", `{}`},
 		{"bornage_vulnerable", `{}`},
 		{"bornage_vulnerable", `{"clusters":["plain"]}`},
+		{"bornage_vulnerable", `{"targets":["demo-west"]}`},
+		{"bornage_vulnerable", `{"clusters":["platform"],"targets":["lab-east"]}`},
+		{"bornage_vulnerable", `{"targets":["lab-east"],"scan":true}`},
 		{"bornage_vulnerable", `{"clusters":["platform"],"about":"--privileged"}`},
 		{"bornage_vulnerable", `{"clusters":["platform"],"image":"nginx"}`},
 		{"bornage_outdated", `{"targets":["demo-west"]}`},

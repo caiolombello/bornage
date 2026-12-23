@@ -523,8 +523,8 @@ Empty means not known. It needs an optional permission, see "bornage policy
 --help".
 
 It describes configuration. It sends nothing to the resources, and it does not
-check network ACLs, VPC Block Public Access, firewalls, object permissions,
-CloudFront or API Gateway.
+check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
+What VPC Block Public Access keeps closed is left out, and the note says so.
 A type is listed under "not_checked" when bornage could not see all of it, so
 no records does not mean safe. At most 20 records per type are listed. Name a
 type to list all of it.
@@ -644,10 +644,13 @@ func (a *app) vulnerableCmd() *cobra.Command {
 	in := engine.Vulnerable{}
 	cmd := &cobra.Command{
 		Use:   "vulnerable [IMAGE|VULNERABILITY]",
-		Short: "List known vulnerabilities of the images that run in a cluster",
-		Long: `List known vulnerabilities of the images that run in a cluster.
+		Short: "List known vulnerabilities of images in a cluster or in Amazon ECR",
+		Long: `List known vulnerabilities of images in a cluster or in Amazon ECR.
 
-Without a name there is one record for each image in use, with a status:
+With --cluster it is about the images that run there, and with --target about
+every image in the private Amazon ECR registry of that account and Region.
+
+Without a name there is one record for each image, with a status:
 
   vulnerable     counts of different vulnerabilities by severity. fixable says
                  how many of the critical and high ones have a fix
@@ -658,12 +661,14 @@ Without a name there is one record for each image in use, with a status:
 With an image, such as nginx:1.29, there is one record for each vulnerable
 package and the version that has the fix. With a vulnerability, such as
 CVE-2025-30204, there is one for each image that has it, and what uses it.
+Names that Amazon Inspector or Trivy give to the same one, such as GHSA next
+to CVE, count too.
 
 The answers come from what is already there, in this order:
 
   trivy_operator Reports in the cluster, when the Trivy Operator runs there
-  inspector      Amazon Inspector, for images in Amazon ECR of the target that
-                 the cluster is linked to in the config
+  inspector      Amazon Inspector, for images in Amazon ECR of the target, or
+                 of the one that the cluster is linked to in the config
   ecr_basic      basic scanning of ECR. Packages of the operating system only
   trivy          only with --scan: the Trivy on this machine, for what is left
 
@@ -672,33 +677,38 @@ to two gigabytes on disk. It installs nothing in the cluster. Private registries
 need the sign-in that docker login left, or podman login on Linux, and Amazon
 ECR a role that may pull. It takes up to 5 minutes, or --timeout. Run it again
 to go on, because Trivy remembers what it examined. It needs Trivy 0.72 or later.
+With --target it needs the name of an image, and takes the newest 20 of them.
 
-Images are matched by the digest that runs. When only the tag is known,
-matched_by says so. An examination without findings that is older than 7 days
-does not count, and neither does one of an operating system without support.`,
+Images in a cluster are matched by the digest that runs. When only the tag is
+known, matched_by says so. An examination without findings that is older than 7
+days does not count, and neither does one of an operating system without support.
+Amazon Inspector lists nothing for an image without vulnerabilities, but also
+for one in which it recognized nothing, and for some minutes after a push. Such
+an image is "unconfirmed" until --scan.
+
+In a registry an image for several platforms is one record for each of them. It
+shows the tags of the list that it is on. "other" counts what is low or has no
+severity. An untagged image is listed too, because it can still be pulled.`,
 		Example: `  bornage vulnerable -c platform
   bornage vulnerable -c platform --scan
   bornage vulnerable -c platform nginx:1.29
-  bornage vulnerable -c platform CVE-2025-30204`,
+  bornage vulnerable -t lab-east CVE-2025-30204
+  bornage vulnerable -t lab-east shop/web:1.4 --scan`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.check(); err != nil {
-				return err
-			}
-			cfg, err := config.Load(config.Path())
-			if err != nil {
-				return err
-			}
-			clusters, err := cfg.SelectClusters(a.named)
+			e, targets, clusters, err := a.clustered()
 			if err != nil {
 				return err
 			}
 			in.About = strings.Join(args, "")
-			return a.emit(a.engine(cfg, "cli").Vulnerable(cmd.Context(), clusters, in))
+			if len(clusters) > 0 {
+				return a.emit(e.Vulnerable(cmd.Context(), clusters, in))
+			}
+			return a.emit(e.VulnerableInRegistry(cmd.Context(), targets, in))
 		},
 	}
 	cmd.Flags().BoolVar(&in.Scan, "scan", false, "examine what is left with the Trivy on this machine, which downloads images")
-	return a.clusterFlag(a.runFlags(cmd))
+	return a.clusterFlag(a.scopeFlags(cmd))
 }
 
 func (a *app) outdatedCmd() *cobra.Command {
@@ -1028,7 +1038,7 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
 	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
 	f.BoolVar(&outdated, "outdated", false, "allow what outdated reads")
-	f.BoolVar(&vulnerable, "vulnerable", false, "allow what vulnerable reads from ECR")
+	f.BoolVar(&vulnerable, "vulnerable", false, "allow what vulnerable reads from ECR and Amazon Inspector")
 	f.BoolVar(&kubernetes, "kubernetes", false, "print the ClusterRole for the reader of a cluster")
 	f.BoolVar(&optional, "optional", false, "also allow the optional reads among those")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")

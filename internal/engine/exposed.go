@@ -27,6 +27,9 @@ type exposedRule struct {
 	// whole marks a claim about absence, which a list that stopped early
 	// cannot support.
 	whole bool
+	// gated marks what VPC Block Public Access can keep closed. find must not
+	// read anything then, because it runs once more without that setting.
+	gated bool
 	// find returns the records, and whether it could judge all it saw.
 	find func(*exposure) ([]report.Record, bool)
 }
@@ -53,13 +56,13 @@ var exposedRules = []exposedRule{
 	{node: "image", needs: []string{"ec2 describe-images"}, find: shared("image", "public")},
 	{node: "db_snapshot", needs: []string{"rds describe-db-snapshot-attributes"}, find: shared("db_snapshot", "is_public")},
 	{node: "db_cluster_snapshot", needs: []string{"rds describe-db-cluster-snapshot-attributes"}, find: shared("db_cluster_snapshot", "is_public")},
-	{node: "db_instance", needs: append([]string{"rds describe-db-instances"}, network[1:]...), find: (*exposure).databases},
-	{node: "instance", needs: network, helps: []string{owners[0], roleDetails}, find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("instance") }},
-	{node: "network_interface", needs: network, helps: owners[1:], find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("network_interface") }},
-	{node: "load_balancer", needs: append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...), find: (*exposure).loadBalancers},
-	{node: "classic_load_balancer", needs: append([]string{classicList}, network[1:]...), find: (*exposure).classicBalancers},
+	{node: "db_instance", needs: append([]string{"rds describe-db-instances"}, network[1:]...), helps: vpcBlocks, gated: true, find: (*exposure).databases},
+	{node: "instance", needs: network, helps: append([]string{owners[0], roleDetails}, vpcBlocks...), gated: true, find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("instance") }},
+	{node: "network_interface", needs: network, helps: append(owners[1:], vpcBlocks...), gated: true, find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("network_interface") }},
+	{node: "load_balancer", needs: append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...), helps: vpcBlocks, gated: true, find: (*exposure).loadBalancers},
+	{node: "classic_load_balancer", needs: append([]string{classicList}, network[1:]...), helps: vpcBlocks, gated: true, find: (*exposure).classicBalancers},
 	{node: "load_balancer_target", needs: append([]string{classicList, "elbv2 describe-target-groups", "elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...),
-		helps: []string{network[0], owners[0], functionList, roleDetails}, later: []string{targetHealth}, find: (*exposure).targets},
+		helps: append([]string{network[0], owners[0], functionList, roleDetails}, vpcBlocks...), later: []string{targetHealth}, find: (*exposure).targets},
 	{node: "function", needs: []string{"lambda list-function-url-configs"}, helps: []string{functionList, roleDetails}, find: (*exposure).functions},
 	{node: "eks_cluster", needs: []string{"eks describe-cluster"}, find: (*exposure).clusters},
 	{node: "resource_policy", needs: []string{"accessanalyzer list-analyzers", "accessanalyzer list-findings"}, find: (*exposure).policies},
@@ -67,7 +70,7 @@ var exposedRules = []exposedRule{
 }
 
 const (
-	exposedNote  = "Open by configuration, which can be intended. bornage does not check network ACLs, VPC Block Public Access, firewalls, object permissions, CloudFront or API Gateway."
+	exposedNote  = "Open by configuration, which can be intended. bornage does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway."
 	analyzerNote = " resource_policy needs an IAM Access Analyzer for external access in this account and Region. AWS does not charge for it."
 )
 
@@ -132,6 +135,7 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (
 	}
 	x.readAccess()
 	x.judge(rules, &res)
+	res.Note += x.blockNote()
 	if x.noAnalyzer {
 		res.Note += analyzerNote
 	}
@@ -157,6 +161,11 @@ func (x *exposure) judge(rules []exposedRule, res *report.Result) {
 		}
 		if usable && (complete || !r.whole) {
 			records, all := r.find(x)
+			if r.gated && len(x.shut) > 0 {
+				x.bare = true
+				without, _ := r.find(x)
+				x.bare, x.held = false, x.held+len(without)-len(records)
+			}
 			x.found = append(x.found, records...)
 			complete = complete && all
 		}
@@ -179,6 +188,12 @@ type exposure struct {
 	noAnalyzer bool
 	access     map[string]string // by role
 	k          *kubeState        // the cluster, when it is about one
+
+	block      *blockade // VPC Block Public Access
+	bare       bool      // judge as if that setting was off
+	shut       []string  // subnets that it keeps closed
+	held       int       // what it keeps out of the records
+	blockDoubt bool      // it may keep more closed, but that is not known
 }
 
 const (
@@ -401,8 +416,42 @@ func add(list []string, more ...string) []string {
 	return slices.Compact(list)
 }
 
-// routed tells whether a subnet has a route from an internet gateway, for
-// each IP version. known is false when its route table was not visible.
+// passes tells whether the account lets traffic from the internet into a
+// subnet. What is not known passes, so that nothing open is left out.
+func (x *exposure) passes(subnet string) bool {
+	if x.bare {
+		return true
+	}
+	if x.block == nil {
+		x.block = newBlockade(x.account, x.g.rows["vpc_access_block"], x.g.rows["vpc_access_exclusion"], x.complete(vpcBlock) && x.complete(vpcExclusions))
+	}
+	switch x.block.at(x.index[node{"subnet", subnet}]) {
+	case gateOpen:
+		return true
+	case gateUnknown:
+		x.blockDoubt = true
+		return true
+	}
+	x.shut = add(x.shut, subnet)
+	return false
+}
+
+func (x *exposure) blockNote() (note string) {
+	if len(x.shut) > 0 {
+		note = fmt.Sprintf(" VPC Block Public Access is on (%s) and keeps the internet out of %s.", x.block.mode, some(x.shut))
+		if x.held > 0 {
+			note += fmt.Sprintf(" Without it %d more would be listed.", x.held)
+		}
+	}
+	if x.blockDoubt {
+		note += " VPC Block Public Access could not be judged for everything, so some of what is listed may be closed by it."
+	}
+	return note
+}
+
+// routed tells whether a subnet has a route from an internet gateway that is
+// not blocked, for each IP version. known is false when its route table was
+// not visible.
 func (x *exposure) routed(subnet string) (v4, v6, known bool) {
 	for _, ed := range x.g.in[node{"subnet", subnet}] {
 		if table := x.index[ed.from]; ed.from.kind == "route_table" && table != nil {
@@ -410,6 +459,9 @@ func (x *exposure) routed(subnet string) (v4, v6, known bool) {
 			v4 = v4 || len(texts(table.Get("internet_gateway_ids"))) > 0
 			v6 = v6 || len(texts(table.Get("ipv6_internet_gateway_ids"))) > 0
 		}
+	}
+	if (v4 || v6) && !x.passes(subnet) {
+		return false, false, known
 	}
 	return v4, v6, known
 }
@@ -691,6 +743,8 @@ func (x *exposure) targets() (records []report.Record, all bool) {
 // openGroups lists the rules that would expose whatever comes behind them.
 func (x *exposure) openGroups() (records []report.Record, _ bool) {
 	behind := map[string]bool{}
+	x.bare = true // a blocked public address is still one
+	defer func() { x.bare = false }()
 	for _, row := range x.g.rows["network_interface"] {
 		r := x.face(row)
 		if r.unknown {
