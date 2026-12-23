@@ -34,6 +34,15 @@ var problems = map[string]report.Problem{
 	"cluster_unreachable":   {Hint: "the cluster could not be reached, check network and VPN", Retryable: true},
 	"not_installed":         {Hint: "the cluster does not know this kind of object"},
 	"list_expired":          {Hint: "the cluster changed while a long list was read, run it again", Retryable: true},
+	"not_scanned":           {Hint: "the registry has not scanned this image"},
+	"unsupported_scanner":   {Hint: "Trivy 0.72 or later is required, from https://github.com/aquasecurity/trivy/releases. Releases 0.69.4 to 0.69.6 were malicious"},
+	"scanner_database":      {Hint: "Trivy has no vulnerability database and could not download one, check the network", Retryable: true},
+	"scanner_busy":          {Hint: "another Trivy uses the same cache, wait for it to end", Retryable: true},
+	"platform_missing":      {Hint: "the registry has no image for the platform of the node"},
+	"image_not_found":       {Hint: "the registry no longer has this image, or not under this name"},
+	"registry_denied":       {Hint: "the registry asks for a sign-in. Trivy uses the one that docker login or podman login left, and the profile of the target for Amazon ECR"},
+	"registry_unreachable":  {Hint: "the registry could not be reached from this machine", Retryable: true},
+	"no_space":              {Hint: "the disk is full. Trivy needs a few GB in its cache, and room for the layers in TMPDIR"},
 	"config_invalid":        {Hint: "run: bornage target list"},
 }
 

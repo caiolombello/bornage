@@ -44,7 +44,7 @@ func TestEveryKindEndToEnd(t *testing.T) {
 		if res.Error != nil || rep.Operation != op.Name() || rep.Freshness != "live" || res.Scope != nil || res.Cluster.Name != "platform" {
 			t.Fatal(op.Name(), code(res), rep.Operation)
 		}
-		if op.Kube.Addon { // the synthetic cluster does not have the Gateway API
+		if op.Kube.Group == "gateway.networking.k8s.io" { // the synthetic cluster does not have the Gateway API
 			if res.Observed != 0 || res.Error != nil {
 				t.Error(op.Name(), res.Observed)
 			}

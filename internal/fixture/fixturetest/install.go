@@ -50,7 +50,7 @@ func Install(t *testing.T) string {
 		t.Fatalf("%v: %s", err, data)
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"aws", "steampipe", "kubectl"} {
+	for _, name := range []string{"aws", "steampipe", "kubectl", "trivy"} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o700); err != nil {
 			t.Fatal(err)
 		}

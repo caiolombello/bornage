@@ -70,7 +70,7 @@ func call(t *testing.T, cs *mcp.ClientSession, tool, args string) (string, bool)
 func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	cs := connect(t, "lab-east")
 	tools, err := cs.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 7 {
+	if err != nil || len(tools.Tools) != 8 {
 		t.Fatal(err, len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {
@@ -81,7 +81,7 @@ func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	}
 	// Without a Steampipe connection there is nothing for the SQL tool to do.
 	tools, err = connect(t, "expired").ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 6 {
+	if err != nil || len(tools.Tools) != 7 {
 		t.Fatal(err)
 	}
 }
@@ -198,7 +198,7 @@ func TestClustersOnlyShowWhenServed(t *testing.T) {
 
 	only := connectClusters(t, []string{"platform"})
 	have := tools(t, only)
-	if len(have) != 4 || have["bornage_kube"] == "" || strings.Contains(have["bornage_trace"], `"target":`) || strings.Contains(have["bornage_exposed"], `"targets":`) ||
+	if len(have) != 5 || have["bornage_kube"] == "" || strings.Contains(have["bornage_trace"], `"target":`) || strings.Contains(have["bornage_exposed"], `"targets":`) ||
 		!strings.Contains(have["bornage_trace"], `"required":["id","cluster"]`) || !strings.Contains(have["bornage_exposed"], `"required":["clusters"]`) {
 		t.Error(have)
 	}

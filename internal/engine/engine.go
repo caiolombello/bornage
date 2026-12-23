@@ -38,6 +38,8 @@ var (
 	ErrSnapshotTarget = errors.New("a snapshot covers exactly one target")
 	ErrSnapshotScope  = errors.New("the snapshots cover different accounts or Regions")
 
+	ErrAbout = errors.New("name one image such as nginx:1.29, one digest, or one vulnerability such as CVE-2025-30204")
+
 	ErrWithin = errors.New("--within takes 0 to 3650 days")
 
 	ErrFindings       = errors.New("not a file that exposed --save wrote")
@@ -65,16 +67,18 @@ type Engine struct {
 	caller  string // "cli" or "mcp", recorded in the audit log
 	Workers int
 	Timeout time.Duration
-	slots   chan struct{} // one per running AWS CLI or kubectl process
-	now     func() time.Time
+	// ScanTimeout takes the place of Timeout when images are downloaded.
+	ScanTimeout time.Duration
+	slots       chan struct{} // one per running AWS CLI or kubectl process
+	now         func() time.Time
 }
 
 func New(cfg *config.Config, run Runner, caller string) *Engine {
-	return &Engine{cfg: cfg, run: run, caller: caller, Workers: 8, Timeout: 30 * time.Second, now: time.Now}
+	return &Engine{cfg: cfg, run: run, caller: caller, Workers: 8, Timeout: 30 * time.Second, ScanTimeout: 5 * time.Minute, now: time.Now}
 }
 
 func (e *Engine) limits() error {
-	if e.Workers < 1 || e.Workers > 8 || e.Timeout <= 0 || e.Timeout > 5*time.Minute {
+	if e.Workers < 1 || e.Workers > 8 || e.Timeout <= 0 || e.Timeout > 5*time.Minute || e.ScanTimeout <= 0 || e.ScanTimeout > 5*time.Minute {
 		return ErrLimits
 	}
 	e.slots = make(chan struct{}, e.Workers)
@@ -380,8 +384,8 @@ func Doctor(ctx context.Context, e *Engine, cfgErr error, targets []config.Targe
 	for _, tool := range []struct {
 		name     string
 		required bool
-	}{{"aws", needAWS}, {"steampipe", needSQL}, {"kubectl", needKube}} {
-		if tool.name == "kubectl" && !needKube {
+	}{{"aws", needAWS}, {"steampipe", needSQL}, {"kubectl", needKube}, {"trivy", false}} {
+		if (tool.name == "kubectl" || tool.name == "trivy") && !needKube {
 			continue
 		}
 		path, err := exec.LookPath(tool.name)

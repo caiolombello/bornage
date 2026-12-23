@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/netip"
 	"net/url"
@@ -19,6 +20,9 @@ type KubeList struct {
 	Resource string
 	// Addon marks a kind that a cluster may not know. It then has none.
 	Addon bool
+	// Page is how many objects to ask for at once, KubePage when zero. It is
+	// smaller for a kind whose objects are large.
+	Page int
 	// rows turns one object into items. Each one decodes into a type that has
 	// a place only for what bornage uses. Environment variables, arguments,
 	// commands and other annotations have none, so they end there.
@@ -28,13 +32,16 @@ type KubeList struct {
 // KubePage is how many objects one request asks for.
 const KubePage = 500
 
+// Size is how many objects one page has.
+func (k *KubeList) Size() int { return cmp.Or(k.Page, KubePage) }
+
 // Path is the request for one page. The token comes from the answer before it.
 func (k *KubeList) Path(token string) string {
 	path := "/api/" + k.Version
 	if k.Group != "" {
 		path = "/apis/" + k.Group + "/" + k.Version
 	}
-	path += "/" + k.Resource + "?limit=" + strconv.Itoa(KubePage)
+	path += "/" + k.Resource + "?limit=" + strconv.Itoa(k.Size())
 	if token != "" {
 		path += "&continue=" + url.QueryEscape(token)
 	}
@@ -112,6 +119,7 @@ func (m meta) workload() any {
 }
 
 type container struct {
+	Name  string `json:"name"`
 	Image string `json:"image"`
 	Ports []struct {
 		HostPort int `json:"hostPort"`
@@ -123,6 +131,32 @@ type container struct {
 		} `json:"capabilities"`
 		Windows windows `json:"windowsOptions"`
 	} `json:"securityContext"`
+}
+
+// started is what the kubelet says about one container of a pod.
+type started struct {
+	Name     string `json:"name"`
+	ImageID  string `json:"imageID"`
+	Restarts int    `json:"restartCount"`
+}
+
+// running names every image of a pod together with the digest of what was
+// pulled for it. The digest is left out when the node reports none, or one of
+// another repository, which happens when an image was loaded by hand.
+func (s podSpec) running(state []started) []any {
+	digests := map[string]string{}
+	for _, c := range state {
+		digests[c.Name] = c.ImageID
+	}
+	var out []string
+	for _, c := range s.all() {
+		image := ParseImage(c.Image)
+		if id := ParseImage(strings.TrimPrefix(digests[c.Name], "docker-pullable://")); image.Digest == "" && id.Digest != "" && id.Repository() == image.Repository() {
+			c.Image += "@" + id.Digest
+		}
+		out = append(out, c.Image)
+	}
+	return list(out)
 }
 
 type windows struct {
@@ -589,15 +623,16 @@ var Kube = []Op{
 			Field{Name: "phase", Kind: Slug, Default: true, Enum: []string{"Pending", "Running", "Succeeded", "Failed", "Unknown"}},
 			Field{Name: "workload", Kind: Label, Ref: "kube_workload", Part: true, Default: true},
 			Field{Name: "node", Kind: Label, Ref: "kube_node"},
+			Field{Name: "running_images", Kind: Label, List: true},
 			Field{Name: "restarts", Kind: Number}),
 		Kube: &KubeList{Version: "v1", Resource: "pods", rows: one(func(o struct {
 			Meta   meta    `json:"metadata"`
 			Spec   podSpec `json:"spec"`
 			Status struct {
-				Phase      string `json:"phase"`
-				Containers []struct {
-					Restarts int `json:"restartCount"`
-				} `json:"containerStatuses"`
+				Phase      string    `json:"phase"`
+				Containers []started `json:"containerStatuses"`
+				Init       []started `json:"initContainerStatuses"`
+				Ephemeral  []started `json:"ephemeralContainerStatuses"`
 			} `json:"status"`
 		}) map[string]any {
 			restarts := 0
@@ -605,7 +640,7 @@ var Kube = []Op{
 				restarts += c.Restarts
 			}
 			return o.Spec.into(map[string]any{"name": o.Meta.id(), "namespace": o.Meta.Namespace, "phase": o.Status.Phase, "workload": o.Meta.workload(),
-				"node": o.Spec.Node, "restarts": count(restarts), "created_at": o.Meta.Created}, o.Meta.Namespace)
+				"node": o.Spec.Node, "restarts": count(restarts), "running_images": o.Spec.running(slices.Concat(o.Status.Containers, o.Status.Init, o.Status.Ephemeral)), "created_at": o.Meta.Created}, o.Meta.Namespace)
 		})},
 	},
 	{
@@ -841,6 +876,7 @@ var Kube = []Op{
 	roles("roles", "kube_role"),
 	bindings("clusterrolebindings", "kube_cluster_role_binding"),
 	bindings("rolebindings", "kube_role_binding"),
+	reports,
 }
 
 type reference struct {
@@ -859,6 +895,10 @@ func (r reference) id(kind, namespace string) string {
 	}
 	return namespace + "/" + r.Name
 }
+
+// Reports are what the Trivy Operator leaves in a cluster, one for each
+// container of a workload.
+const Reports = "kube vulnerabilityreports"
 
 // FindKube looks up a kind by the name of its operation, such as "kube pods".
 func FindKube(name string) *Op {

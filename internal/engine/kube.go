@@ -76,40 +76,52 @@ func (e *Engine) attestCluster(ctx context.Context, k config.Cluster) string {
 
 var pageToken = regexp.MustCompile(`^[A-Za-z0-9_.=-]+$`)
 
-// readKube lists one kind over all namespaces, page by page.
+// readKube lists one kind over all namespaces.
 func (e *Engine) readKube(ctx context.Context, k config.Cluster, r read) ([]report.Record, bool, string) {
 	var out []report.Record
-	list, token := r.op.Kube, ""
+	more, code := e.pages(ctx, k, r.op.Kube, func(object json.RawMessage) bool {
+		rows, ok := r.op.Kube.Rows(object)
+		if !ok {
+			return false
+		}
+		clean, ok := validate(rows, r)
+		out = append(out, clean...)
+		return ok
+	})
+	if code != "" {
+		return nil, false, code
+	}
+	rows, cut := sorted(out, r.op)
+	return rows, cut || more, ""
+}
+
+// pages hands over every object of one kind, page by page. It tells whether
+// some are left. An object that take refuses spoils the whole read.
+func (e *Engine) pages(ctx context.Context, k config.Cluster, list *catalog.KubeList, take func(json.RawMessage) bool) (bool, string) {
+	token := ""
 	for asked := 0; ; {
 		data, code := e.kubectl(ctx, k, list.Path(token))
 		if code == "not_installed" && list.Addon {
-			return nil, false, ""
+			return false, ""
 		}
 		if code != "" {
-			return nil, false, code
+			return false, code
 		}
 		page, ok := readPage(data)
 		if !ok {
-			return nil, false, "invalid_response"
+			return false, "invalid_response"
 		}
 		for _, object := range page.Items {
-			rows, ok := list.Rows(object)
-			if !ok {
-				return nil, false, "invalid_response"
+			if !take(object) {
+				return false, "invalid_response"
 			}
-			clean, ok := validate(rows, r)
-			if !ok {
-				return nil, false, "invalid_response"
-			}
-			out = append(out, clean...)
 		}
-		asked += catalog.KubePage
+		asked += list.Size()
 		if token = page.Meta.Continue; token == "" || asked >= sourceLimit {
-			rows, cut := sorted(out, r.op)
-			return rows, cut || token != "", ""
+			return token != "", ""
 		}
 		if len(token) > 8192 || !pageToken.MatchString(token) {
-			return nil, false, "invalid_response"
+			return false, "invalid_response"
 		}
 	}
 }
@@ -310,7 +322,7 @@ func (s *kubeState) doubt(g *graph) string {
 func ClusterTraceTypes() []string {
 	kinds := append(TraceTypes(), "kube_workload")
 	for i := range catalog.Kube {
-		if op := &catalog.Kube[i]; op.Extends == "" {
+		if op := &catalog.Kube[i]; op.Extends == "" && !op.OnRequest {
 			kinds = append(kinds, op.Node)
 		}
 	}
@@ -318,10 +330,13 @@ func ClusterTraceTypes() []string {
 	return kinds
 }
 
+// clusterOps returns the kinds that a trace and exposed can use.
 func clusterOps() []*catalog.Op {
 	var ops []*catalog.Op
 	for i := range catalog.Kube {
-		ops = append(ops, &catalog.Kube[i])
+		if op := &catalog.Kube[i]; !op.OnRequest {
+			ops = append(ops, op)
+		}
 	}
 	return ops
 }

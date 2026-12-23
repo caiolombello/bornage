@@ -315,6 +315,10 @@ func Response(a Account, operation string) any {
 		return obj{"nodegroup": obj{"nodegroupName": "general", "nodeRole": role("platform-nodes"), "nodegroupArn": arn("eks", "nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"), "clusterName": "platform", "status": "ACTIVE", "version": "1.34",
 			"capacityType": "ON_DEMAND", "createdAt": "2026-03-06T09:20:00.123000-03:00", "scalingConfig": obj{"minSize": 2, "maxSize": 10, "desiredSize": 3}, "instanceTypes": list{"m7g.large"}, "subnets": ids("subnet-", "app-a", "app-b"),
 			"labels": obj{"note": Secret}, "resources": obj{"autoScalingGroups": list{obj{"name": "worker"}}}}}
+	case "eks list-addons":
+		return obj{"addons": list{"coredns", "kube-proxy", "vpc-cni"}}
+	case "eks list-insights":
+		return obj{"insights": list{insight("0b1c7d10-0000-4000-8000-000000000001"), insight("0b1c7d10-0000-4000-8000-000000000002"), insight("0b1c7d10-0000-4000-8000-000000000003"), insight("0b1c7d10-0000-4000-8000-000000000004")}}
 	case "eks list-pod-identity-associations":
 		return obj{"associations": list{obj{"clusterName": "platform", "namespace": "data", "serviceAccount": "queue", "associationId": "a-0123456789abcdef0", "associationArn": Secret}}}
 	case "eks describe-pod-identity-association":
@@ -485,6 +489,16 @@ func Answer(a Account, operation string, flags map[string][]string) any {
 		return obj{"PublicAccessBlockConfiguration": obj{"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": true, "RestrictPublicBuckets": true}}
 	case operation == "s3api get-bucket-policy-status" && about("--bucket", "shop-logs"):
 		return Missing{"NoSuchBucketPolicy"}
+	case operation == "eks describe-addon":
+		return addon(a, flags["--addon-name"][0])
+	case operation == "eks describe-insight":
+		return obj{"insight": insight(flags["--id"][0])}
+	case operation == "eks describe-addon-versions":
+		return addonOffers(flags["--addon-name"][0], flags["--kubernetes-version"][0])
+	case operation == "ecr describe-image-scan-findings":
+		return scanFindings(a, flags["--repository-name"][0], strings.TrimPrefix(flags["--image-id"][0], "imageDigest="))
+	case operation == "ecr batch-get-image":
+		return imageIndex(flags["--repository-name"][0], strings.TrimPrefix(flags["--image-ids"][0], "imageDigest="))
 	case strings.HasPrefix(operation, "rds describe-db-") && strings.HasSuffix(operation, "-snapshot-attributes"):
 		for _, names := range flags {
 			return Response(a, operation).(map[string]any)[names[0]]

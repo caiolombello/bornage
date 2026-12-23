@@ -81,9 +81,8 @@ func (e *Engine) attest(ctx context.Context, t config.Target) string {
 	return ""
 }
 
-// Projection returns the fixed JMESPath for an operation. The AWS CLI applies
-// it before writing, so dropped fields never reach bornage.
-func Projection(op *catalog.Op, fields []*catalog.Field) string {
+// items is the part of a projection that lists rows.
+func items(op *catalog.Op, fields []*catalog.Field) string {
 	var parts []string
 	if op.Owner != "" && op.Group == "" {
 		parts = append(parts, "_owner:"+op.Owner)
@@ -93,17 +92,23 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 			parts = append(parts, f.Name+":"+f.Path)
 		}
 	}
-	items := op.Items + "[].{" + strings.Join(parts, ",") + "}"
+	list := op.Items + "[].{" + strings.Join(parts, ",") + "}"
 	if op.Group != "" {
-		items = op.Group + "[].{_owner:" + op.Owner + ",_items:" + items + "}"
+		list = op.Group + "[].{_owner:" + op.Owner + ",_items:" + list + "}"
 	}
+	return list
+}
+
+// Projection returns the fixed JMESPath for an operation. The AWS CLI applies
+// it before writing, so dropped fields never reach bornage.
+func Projection(op *catalog.Op, fields []*catalog.Field) string {
 	among := ""
 	for _, f := range fields {
 		if f.Among != "" {
 			among += ",among_" + f.Name + ":" + f.Among
 		}
 	}
-	return "{rows:" + items + ",more:" + cmp.Or(op.More, "NextToken!=`null`") + among + "}"
+	return "{rows:" + items(op, fields) + ",more:" + cmp.Or(op.More, "NextToken!=`null`") + among + "}"
 }
 
 // readAWS runs one operation, once or once per set of arguments its steps

@@ -50,6 +50,8 @@ type Op struct {
 	Group   string   // optional parent list when ownership sits on the parent
 	Owner   string   // JMESPath of an account ID or ARN that must match the target
 	Extra   []string // fixed additional arguments, {region} and {account} become those of the target
+	// Given names the arguments that the caller fills in, see Lookups.
+	Given []string
 	// Public holds the arguments that limit the list to what is shared with
 	// everyone, when the answer itself does not say.
 	Public []string
@@ -716,6 +718,62 @@ var Ops = []Op{
 			{Name: "service_account", Path: "serviceAccount", Kind: Slug, Default: true},
 			{Name: "role_name", Path: "roleArn", Kind: IAMName, Default: true},
 			{Name: "target_role_arn", Path: "targetRoleArn", Kind: ARN},
+		},
+	},
+	{
+		// Add-ons that EKS manages. One that was installed by hand is unknown
+		// to EKS. No references, so that trace does not need the permission.
+		Service: "eks", Command: "describe-addon", Node: "eks_addon", Items: "[addon]",
+		Owner: "addonArn", Action: "eks:DescribeAddon", Unpaged: true, OnRequest: true,
+		Steps: []Step{
+			{Command: "list-clusters", Items: "clusters[]", Flag: "--cluster-name", Action: "eks:ListClusters"},
+			{Command: "list-addons", Items: "addons[]", Flag: "--addon-name", Action: "eks:ListAddons"},
+		},
+		Fields: []Field{
+			{Name: "name", Path: "addonArn", Kind: ARNName, Default: true},
+			{Name: "cluster_name", Path: "clusterName", Kind: Slug},
+			{Name: "addon_name", Path: "addonName", Kind: Slug},
+			{Name: "version", Path: "addonVersion", Kind: Slug, Default: true},
+			{Name: "status", Path: "status", Kind: Slug, Default: true},
+			{Name: "health_issues", Path: "health.issues[].code", Kind: Slug, List: true, Default: true},
+			{Name: "role_name", Path: "serviceAccountRoleArn", Kind: IAMName},
+			{Name: "created_at", Path: "createdAt", Kind: Time},
+			{Name: "modified_at", Path: "modifiedAt", Kind: Time},
+		},
+	},
+	{
+		// What EKS checked by itself about an upgrade and the configuration.
+		Service: "eks", Command: "list-insights", Node: "eks_insight", Items: "insights",
+		Action: "eks:ListInsights", OnRequest: true,
+		Steps: []Step{{Command: "list-clusters", Items: "clusters[]", Flag: "--cluster-name", Action: "eks:ListClusters"}},
+		Fields: []Field{
+			{Name: "id", Path: "id", Kind: Slug, Default: true},
+			{Name: "cluster_name", Arg: "--cluster-name", Kind: Slug, Default: true},
+			{Name: "name", Path: "name", Kind: Text, Default: true},
+			{Name: "category", Path: "category", Kind: Slug, Default: true},
+			{Name: "status", Path: "insightStatus.status", Kind: Slug, Default: true, Enum: []string{"PASSING", "WARNING", "ERROR", "UNKNOWN"}},
+			{Name: "kubernetes_version", Path: "kubernetesVersion", Kind: Slug, Default: true},
+			{Name: "checked_at", Path: "lastRefreshTime", Kind: Time},
+			{Name: "changed_at", Path: "lastTransitionTime", Kind: Time},
+		},
+	},
+	{
+		// What stands behind the ones that do not pass. EKS lists every API that
+		// goes away. Only those that a client asked for are kept.
+		Service: "eks", Command: "describe-insight", Node: "eks_insight_detail", Items: "[insight]",
+		Action: "eks:DescribeInsight", Unpaged: true, OnRequest: true,
+		Steps: []Step{
+			{Command: "list-clusters", Items: "clusters[]", Flag: "--cluster-name", Action: "eks:ListClusters"},
+			{Command: "list-insights", Items: "insights[?insightStatus.status!='PASSING'].id", Flag: "--id", Action: "eks:ListInsights"},
+		},
+		Fields: []Field{
+			{Name: "id", Path: "id", Kind: Slug, Default: true},
+			{Name: "cluster_name", Arg: "--cluster-name", Kind: Slug},
+			{Name: "apis", Path: "categorySpecificSummary.deprecationDetails[?clientStats[0]].usage", Kind: APIPath, List: true, Default: true},
+			{Name: "replaced_with", Path: "categorySpecificSummary.deprecationDetails[?clientStats[0]].replacedWith", Kind: APIPath, List: true, Default: true},
+			{Name: "removed_in", Path: "categorySpecificSummary.deprecationDetails[?clientStats[0]].stopServingVersion", Kind: Slug, List: true, Default: true},
+			{Name: "objects", Path: "resources[].kubernetesResourceUri", Kind: APIPath, List: true, Default: true},
+			{Name: "addons", Path: "categorySpecificSummary.addonCompatibilityDetails[].name", Kind: Slug, List: true},
 		},
 	},
 	{
