@@ -12,6 +12,8 @@ Tests run against synthetic data. Never commit real account IDs, names or output
 
 `scripts/cli_check.py` runs the real AWS CLI against a fake AWS on 127.0.0.1. It covers throttling, lists longer than the read cap and reads in steps, and takes a minute or two. `scripts/cli_check.py exposed` runs only the cases with that word.
 
+`scripts/kube_check.py` compares every kind with a real Kubernetes API server, field by field. It needs kubectl and [kind](https://kind.sigs.k8s.io), creates its own cluster with its own kubeconfig and deletes it. It does not touch yours. With `--reuse NAME` it keeps the cluster for the next run.
+
 ## Add an operation
 
 1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text. If AWS answers only for a parent, [declare steps](docs/adr/0004-read-in-steps.md).
@@ -20,6 +22,8 @@ Tests run against synthetic data. Never commit real account IDs, names or output
 4. Check it against upstream: `pip install botocore==1.45.7`, then `python3 scripts/check_upstream.py`.
 
 A test fails when the policy completes a privilege escalation path in `internal/catalog/testdata`, or shares a new action with one. If an operation needs a sensitive permission that most readers can do without, mark it `Optional`.
+
+A kind of Kubernetes object goes into `internal/catalog/kube.go` and `internal/fixture/kube.go`. Decode only the fields you use, and add the kind to `scripts/kube_check.py`. The ClusterRole follows by itself.
 
 Explain in the pull request why each field is safe to show.
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bornage: read AWS inside the limits you set</title>
-<meta name="description" content="A read-only AWS inventory CLI and MCP server. You name the accounts. Every answer states its scope and what it left out.">
+<meta name="description" content="A read-only inventory CLI and MCP server for AWS and Kubernetes. You name the accounts and clusters. Every answer states its scope and what it left out.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="bornage">
 <meta property="og:description" content="Read AWS inside the limits you set.">
@@ -31,7 +31,7 @@
 <section class="hero">
   <div class="pitch">
     <h1>Read AWS inside the limits you set.</h1>
-    <p class="lead">bornage is a read-only inventory CLI and MCP server. You name the accounts it may read. Every answer says which account it covers and what it left out.</p>
+    <p class="lead">bornage is a read-only inventory CLI and MCP server for AWS and the Kubernetes clusters in it. You name what it may read. Every answer says what it covers and what it left out.</p>
     <p><a class="button" href="#start">Try it without an AWS account</a></p>
   </div>
   <figure class="term">
@@ -94,7 +94,8 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
   <h2>Limits it holds</h2>
   <p class="intro">A dedicated read-only IAM role is still your main control. bornage prints the policy for it with <code>bornage policy</code>.</p>
   <ul class="rules">
-    <li><strong>Forty-three operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and their listeners, scaling groups, databases, certificates, functions, ECS, EKS, buckets, snapshots, images, IAM roles and metric alarms. Nothing else runs.</li>
+    <li><strong>Forty-five AWS operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and their listeners, scaling groups, databases, certificates, functions, ECS, EKS, buckets, snapshots, images, IAM roles and metric alarms. Nothing else runs.</li>
+    <li><strong>Nineteen kinds in a cluster.</strong> Workloads and their images, nodes, services, ingresses, service accounts and what they may do. A trace goes from the load balancer to the workload and its IAM role. Secrets and ConfigMaps have no entry.</li>
     <li><strong>Declared fields only.</strong> Lambda environment variables, free-text descriptions and every tag except Name are dropped before bornage sees them.</li>
     <li><strong>No passthrough.</strong> Profiles, endpoints and AWS flags cannot be set from the command line. SQL is parsed and written again.</li>
     <li><strong>Doubt stays visible.</strong> The unused command lists what nothing uses and its price, the exposed command what is open to the internet and with which role, and the expiring command what ends soon. All three name the types they could not judge.</li>
@@ -122,7 +123,7 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
       <caption>Output size, 100 synthetic instances</caption>
       <thead><tr><th scope="col">Command</th><th scope="col">Bytes</th></tr></thead>
       <tbody>
-        <tr><td>AWS CLI, full JSON</td><td>401,230</td></tr>
+        <tr><td>AWS CLI, full JSON</td><td>412,650</td></tr>
         <tr><td>AWS CLI, hand-written <kbd>--query</kbd></td><td>10,640</td></tr>
         <tr><td><kbd>bornage aws</kbd></td><td>9,635</td></tr>
         <tr><td><kbd>bornage aws --count-by</kbd></td><td>404</td></tr>
@@ -134,7 +135,7 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
 
 <section id="start">
   <h2>Try it without an AWS account</h2>
-  <p class="intro">The demo builds bornage and two fake adapters, then runs them in an empty environment. It needs Go 1.26 on macOS or Linux.</p>
+  <p class="intro">The demo builds bornage and three fake adapters, then runs them in an empty environment. It needs Go 1.26 on macOS or Linux.</p>
   <div class="scroll" tabindex="0" role="region" aria-label="Commands to run the demo">
 <pre>git clone https://github.com/caiolombello/bornage
 cd bornage
@@ -146,7 +147,7 @@ scripts/offline.sh</pre>
 
 <footer>
   <p><em lang="fr">Bornage</em> is French for marking the limits of a piece of land.</p>
-  <p>Apache-2.0. Not affiliated with Amazon Web Services or Turbot.</p>
+  <p>Apache-2.0. Not affiliated with Amazon Web Services, Turbot or the Cloud Native Computing Foundation.</p>
 </footer>
 </body>
 </html>

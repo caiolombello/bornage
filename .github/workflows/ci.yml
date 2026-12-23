@@ -59,5 +59,7 @@ jobs:
         run: |
           python3 -m pip install --quiet botocore==1.45.7
           python3 scripts/check_upstream.py
+      - name: Kubernetes kinds match a real API server
+        run: python3 scripts/kube_check.py
       - name: SQL parser fuzzing
         run: go test ./internal/engine -run '^$' -fuzz FuzzSQL -fuzztime 60s

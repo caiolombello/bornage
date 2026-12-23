@@ -97,6 +97,12 @@ def answer(state, action, params):
         rows = [{"CertificateArn": f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/00000000-0000-0000-0000-{i:012x}", "DomainName": "example.com",
                  "Status": "ISSUED", "Type": "AMAZON_ISSUED", "KeyAlgorithm": "EC-prime256v1", "InUse": False, "NotAfter": 1800000000} for i in ids]
         return json.dumps({"CertificateSummaryList": rows, **({"NextToken": token} if token else {})})
+    if action == "DescribeLoadBalancers" and params["Version"] == "2012-06-01":  # the classic ones have the same action in an older API
+        ids, token = page(state, params, "PageSize", 400)
+        rows = "".join(f"<member><LoadBalancerName>old-{i}</LoadBalancerName><DNSName>old-{i}.example.invalid</DNSName><Scheme>internet-facing</Scheme><VPCId>vpc-00000000</VPCId>"
+                       "<ListenerDescriptions><member><Listener><Protocol>TCP</Protocol><LoadBalancerPort>443</LoadBalancerPort><InstancePort>80</InstancePort></Listener></member></ListenerDescriptions>"
+                       "<Instances><member><InstanceId>i-00000000000000001</InstanceId></member></Instances></member>" for i in ids)
+        return xml(action, f"<LoadBalancerDescriptions>{rows}</LoadBalancerDescriptions>" + (f"<NextMarker>{token}</NextMarker>" if token else ""))
     if action == "DescribeLoadBalancers":
         rows = "".join(f"<member><LoadBalancerName>lb-{i}</LoadBalancerName><LoadBalancerArn>{lb(i)}</LoadBalancerArn></member>" for i in range(state["items"]))
         return xml(action, f"<LoadBalancers>{rows}</LoadBalancers>")
@@ -117,6 +123,12 @@ def answer(state, action, params):
     if action == "DescribeCluster":
         name = params["names"][0]
         return json.dumps({"cluster": {"name": name, "arn": f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/{name}", "status": "ACTIVE", "version": "1.35"}})
+    if action == "ListPodIdentityAssociations":
+        return json.dumps({"associations": [{"associationId": "a-00000000000000001", "clusterName": params["names"][0]}]})
+    if action == "DescribePodIdentityAssociation":
+        cluster, name = params["names"]
+        return json.dumps({"association": {"associationId": name, "clusterName": cluster, "namespace": "shop", "serviceAccount": "web", "roleArn": f"arn:aws:iam::{ACCOUNT}:role/web",
+                                           "associationArn": f"arn:aws:eks:us-east-1:{ACCOUNT}:podidentityassociation/{cluster}/{name}"}})
     if action == "ListNodegroups":
         return json.dumps({"nodegroups": ["general"]})
     if action == "DescribeNodegroup":
@@ -193,6 +205,8 @@ def rest(service, path, query):
         return "DescribeClusterVersions", []
     if service == "eks":
         names = [unquote(p) for p in path.strip("/").split("/")][1:]
+        if "pod-identity-associations" in names:
+            return "DescribePodIdentityAssociation" if len(names) == 3 else "ListPodIdentityAssociations", names[::2]
         return {0: "ListClusters", 1: "DescribeCluster", 2: "ListNodegroups", 3: "DescribeNodegroup"}[len(names)], names[::2]
     return "ListFunctions", []
 
@@ -359,13 +373,13 @@ def main():
             return code == 0 and result["not_checked"] == ["idle"] and "not turned it on" in result["note"], f"exit {code}, error {error}, {result['note']}"
 
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
-                 for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates")]
+                 for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates", "elb describe-load-balancers")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
         cases += [(lists, (tuple(c.split()), items, want, cut)) for c, items, want, cut in (
             ("elbv2 describe-listeners", 5, 5, False), ("elbv2 describe-listeners", CALLS + 5, CALLS, True),
             ("elbv2 describe-target-health", 5, 5, False), ("elbv2 describe-target-health", CALLS + 5, CALLS, True),
             ("ecs describe-clusters", CALLS + 5, CALLS + 5, False), ("ecs describe-services", 12, 144, False),
-            ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("s3api list-buckets", 5, 5, False),
+            ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("eks describe-pod-identity-association", 5, 5, False), ("s3api list-buckets", 5, 5, False),
             ("s3api get-public-access-block", CALLS + 5, CALLS, True), ("s3api get-bucket-policy-status", 5, 5, False), ("s3api get-bucket-acl", 5, 5, False),
             ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False),
             ("iam get-account-authorization-details", CAP + 500, CAP, True), ("compute-optimizer get-idle-recommendations", 100, 100, False),

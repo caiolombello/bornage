@@ -5,7 +5,7 @@
 
 **Read AWS inside the limits you set.**
 
-bornage is a read-only AWS inventory CLI and MCP server, for people and for terminal agents such as Claude Code, Codex and Kiro. You name the accounts it may read. Every answer states which account and Region it covers, how much was read and what was left out.
+bornage is a read-only inventory CLI and MCP server for AWS and the Kubernetes clusters in it, for people and for terminal agents such as Claude Code, Codex and Kiro. You name the accounts and clusters it may read. Every answer states which account and Region it covers, how much was read and what was left out.
 
 *Bornage* is French for marking the limits of a piece of land.
 
@@ -35,7 +35,7 @@ You need Go 1.26 on macOS or Linux.
 scripts/offline.sh
 ```
 
-The script builds bornage and two fake adapters, then runs them with an empty environment and a temporary home. Nothing can reach AWS. Pass a command to run your own, for example `scripts/offline.sh ops`.
+The script builds bornage and three fake adapters, then runs them with an empty environment and a temporary home. Nothing can reach AWS. Pass a command to run your own, for example `scripts/offline.sh ops`.
 
 ## Install
 
@@ -64,7 +64,7 @@ The macOS binaries are not notarized, so macOS may block one downloaded with a b
 You need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and a named profile that assumes a role. IAM users and root are refused. [Steampipe](https://steampipe.io) with its [AWS plugin](https://hub.steampipe.io/plugins/turbot/aws) is only needed for SQL.
 
 1. [Install bornage](#install)
-2. Create a role for bornage. `bornage policy` prints the least-privilege policy. With `--optional` it also allows two reads that [commands can do without](docs/adr/0009-roles-stopped-and-idle.md): what IAM roles allow, and what AWS Compute Optimizer calls idle.
+2. Create a role for bornage. `bornage policy` prints the least-privilege policy. With `--optional` it also allows three reads that [commands can do without](docs/adr/0009-roles-stopped-and-idle.md): what IAM roles allow, what AWS Compute Optimizer calls idle, and which roles EKS Pod Identity gives out.
 3. Run `bornage config init`, then edit `~/.config/bornage/config.json`. See [config.example.json](config.example.json).
 4. Sign in with your usual command, such as `aws sso login`. bornage never signs in for you.
 5. Run `bornage doctor --live -t NAME` to confirm the account and role.
@@ -80,7 +80,47 @@ Each target binds one name to one account, Region and role.
 | `role` | Expected role name, without its path. For SSO use the full `AWSReservedSSO_NAME_SUFFIX`, as shown by `aws sts get-caller-identity` |
 | `connection` | Optional Steampipe connection name, required for `query` |
 
-Two optional top-level keys: `groups` names lists of targets for `--group`, and `audit_log` is an absolute path that receives one JSON line per run. There is no default target and no wildcard. The file must not be writable by group or others.
+Three optional top-level keys: `clusters` is [explained below](#read-a-kubernetes-cluster), `groups` names lists of targets for `--group`, and `audit_log` is an absolute path that receives one JSON line per run. There is no default target and no wildcard. The file must not be writable by group or others.
+
+## Read a Kubernetes cluster
+
+bornage reads any cluster through [kubectl](https://kubernetes.io/docs/tasks/tools/), on EKS or not. Add it to the config:
+
+```json
+"clusters": [
+  {
+    "name": "platform",
+    "context": "arn:aws:eks:us-east-1:111111111111:cluster/platform",
+    "uid": "0f0e0d0c-0b0a-4908-8706-050403020100",
+    "target": "lab-east",
+    "eks_cluster": "platform"
+  }
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | What you type after `--cluster` |
+| `context` | Context in the kubeconfig. The current context is never used |
+| `uid` | From `kubectl --context CONTEXT get namespace kube-system -o jsonpath='{.metadata.uid}'`. A context that leads to another cluster is refused |
+| `kubeconfig` | Optional absolute path, `~/.kube/config` by default |
+| `target` | Optional target the cluster runs in. Links load balancers, nodes and IAM roles |
+| `eks_cluster` | Optional name of the cluster in EKS. Adds the roles from EKS Pod Identity |
+
+Give bornage its own user. `bornage policy --kubernetes` prints a ClusterRole that may list 19 kinds and nothing else. It does not include Secrets or ConfigMaps. Then check with `bornage doctor --live -c platform`.
+
+```sh
+# Which images run, and how often
+bornage kube -c platform pods --count-by images
+
+# From a workload to its load balancer and its IAM role
+bornage trace -c platform deployment/shop/web
+
+# What the internet reaches, what someone gets there, and what is dangerous inside
+bornage exposed -c platform
+```
+
+`cluster_access` tells what a service account may do in the cluster. [What the values mean, and how the two sides are joined](docs/adr/0010-kubernetes.md).
 
 ## Commands
 
@@ -88,17 +128,18 @@ Two optional top-level keys: `groups` names lists of targets for `--group`, and 
 | --- | --- |
 | `bornage aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
 | `bornage query SQL` | Read through Steampipe with a small SELECT grammar |
-| `bornage trace ID` | Follow references from one resource, in both directions, and its route to the internet |
+| `bornage kube KIND` | List one [kind](internal/catalog/kube.go) of object in a Kubernetes cluster through kubectl |
+| `bornage trace ID` | Follow references from one resource, in both directions, and its route to the internet. `--cluster` starts in a cluster |
 | `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses, stopped instances and databases, and idle resources, with their monthly price |
-| `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Shows what the role of an instance or function allows. `--since` lists what changed |
+| `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Shows what the role of an instance or function allows. `--since` lists what changed, `--cluster` judges a cluster |
 | `bornage expiring [TYPE]...` | List certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
-| `bornage target list` | List configured targets |
+| `bornage target list` | List configured targets and clusters |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
-| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, or `expiring`. `--optional` adds two reads |
-| `bornage mcp` | Serve the selected targets to an MCP client over stdio |
+| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, or `expiring`. `--optional` adds three reads. `--kubernetes` prints a ClusterRole |
+| `bornage mcp` | Serve the selected targets and clusters to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
 | `bornage config init` | Write a starter config |
 | `bornage completion SHELL` | Print shell completion, including target names |
@@ -166,7 +207,7 @@ Over MCP, with targets and budgets fixed by you at launch:
 }
 ```
 
-A client can narrow the targets but never add one. For agents that run shell commands, copy [skills/bornage](skills/bornage/SKILL.md) into the agent's skills directory.
+A client can narrow the targets but never add one. Repeat `--cluster` for the clusters it may read. For agents that run shell commands, copy [skills/bornage](skills/bornage/SKILL.md) into the agent's skills directory.
 
 ## Read a report
 
@@ -189,7 +230,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
-[Apache-2.0](LICENSE). Not affiliated with Amazon Web Services or Turbot.
+[Apache-2.0](LICENSE). Not affiliated with Amazon Web Services, Turbot or the Cloud Native Computing Foundation.

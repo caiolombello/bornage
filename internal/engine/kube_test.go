@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/caiolombello/bornage/internal/catalog"
@@ -73,9 +74,12 @@ func TestEveryKindEndToEnd(t *testing.T) {
 // Nothing is read from a cluster that is not the configured one.
 func TestClusterIsConfirmedBeforeReading(t *testing.T) {
 	fixturetest.Install(t)
+	var lock sync.Mutex
 	var asked []string
 	e := setup(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
+		lock.Lock()
 		asked = append(asked, a[len(a)-1])
+		lock.Unlock()
 		return Execute(ctx, tool, a...)
 	})
 	for name, want := range map[string]string{"wrong-uid": "cluster_mismatch", "signed-out": "cluster_credentials", "no-context": "context_not_found", "forbidden": "cluster_denied"} {
@@ -441,6 +445,8 @@ func TestWaysIntoACluster(t *testing.T) {
 		"load balancer behind groups": {"platform", service(plain, host), balancer("internet-facing", "sg-0000000b"), "closed"},
 		"internal load balancer":      {"platform", service(plain, host), balancer("internal", "sg-0000000a"), "closed"},
 		"unknown load balancer":       {"platform", service(plain, `{"hostname":"other.example"}`), balancer("internal", "sg-0000000a"), "unknown"},
+		"group that is not listed":    {"platform", service(plain, host), balancer("internet-facing", "sg-0000000c"), "unknown"},
+		"classic, group not listed":   {"platform", service(plain, host), classic("internet-facing", "sg-0000000c", "tcp/443"), "unknown"},
 		"groups denied":               {"platform", service(plain, host), denied, "unknown"},
 		"open classic":                {"platform", service(plain, host), classic("internet-facing", "sg-0000000a", "tcp/443"), "[tcp/443]"},
 		"classic on a closed port":    {"platform", service(plain, host), classic("internet-facing", "sg-0000000a", "tcp/80"), "closed"},
@@ -536,25 +542,28 @@ func TestPowerOfAServiceAccount(t *testing.T) {
 		change kubernetes
 		want   any
 	}{
-		"nothing":                    {nil, "not_full"},
-		"admin":                      {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, me)}, "full"},
-		"secrets":                    {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"secrets`, me)}, "all_secrets"},
-		"view":                       {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"view`, me)}, "not_full"},
-		"a role that does not exist": {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"none`, me)}, "not_full"},
-		"a role without a safe name": {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"odd role`, me)}, nil},
-		"admin of the namespace":     {kubernetes{"rolebindings": bind(`ClusterRole","name":"admin`, me)}, "full_in_namespace"},
-		"role in the namespace":      {kubernetes{"rolebindings": bind(`Role","name":"admin`, me)}, "full_in_namespace"},
-		"secrets of the namespace":   {kubernetes{"rolebindings": bind(`ClusterRole","name":"secrets`, me)}, "not_full"},
-		"someone else":               {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"ServiceAccount","namespace":"data","name":"web"`)}, "not_full"},
-		"every account":              {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:serviceaccounts"`)}, "full"},
-		"accounts of the namespace":  {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:serviceaccounts:shop"`)}, "full"},
-		"accounts of another":        {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:serviceaccounts:data"`)}, "not_full"},
-		"bindings denied":            {kubernetes{"clusterrolebindings": "!cluster_denied"}, nil},
-		"roles denied, but admin":    {kubernetes{"roles": "!cluster_denied", "clusterrolebindings": bind(`ClusterRole","name":"admin`, me)}, "full"},
-		"pod without a token":        {kubernetes{"pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":false}`)}, "no_token"},
-		"account without a token":    {kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`)}, "no_token"},
-		"pod that asks for it":       {kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`), "pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":true}`)}, "not_full"},
-		"accounts denied":            {kubernetes{"serviceaccounts": "!cluster_denied"}, nil},
+		"nothing":                                {nil, "not_full"},
+		"admin":                                  {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, me)}, "full"},
+		"secrets":                                {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"secrets`, me)}, "all_secrets"},
+		"view":                                   {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"view`, me)}, "not_full"},
+		"a role that does not exist":             {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"none`, me)}, "not_full"},
+		"a role without a safe name":             {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"odd role`, me)}, nil},
+		"admin of the namespace":                 {kubernetes{"rolebindings": bind(`ClusterRole","name":"admin`, me)}, "full_in_namespace"},
+		"role in the namespace":                  {kubernetes{"rolebindings": bind(`Role","name":"admin`, me)}, "full_in_namespace"},
+		"secrets of the namespace":               {kubernetes{"rolebindings": bind(`ClusterRole","name":"secrets`, me)}, "not_full"},
+		"someone else":                           {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"ServiceAccount","namespace":"data","name":"web"`)}, "not_full"},
+		"every account":                          {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:serviceaccounts"`)}, "full"},
+		"accounts of the namespace":              {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:serviceaccounts:shop"`)}, "full"},
+		"accounts of another":                    {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:serviceaccounts:data"`)}, "not_full"},
+		"everyone signed in":                     {kubernetes{"clusterrolebindings": bind(`ClusterRole","name":"admin`, `"kind":"Group","name":"system:authenticated"`)}, "full"},
+		"admin of the namespace, and maybe more": {kubernetes{"clusterrolebindings": "!cluster_denied", "rolebindings": bind(`ClusterRole","name":"admin`, me)}, nil},
+		"bindings denied":                        {kubernetes{"clusterrolebindings": "!cluster_denied"}, nil},
+		"roles denied, but admin":                {kubernetes{"roles": "!cluster_denied", "clusterrolebindings": bind(`ClusterRole","name":"admin`, me)}, "full"},
+		"pod without a token":                    {kubernetes{"pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":false}`)}, "no_token"},
+		"account without a token":                {kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`)}, "no_token"},
+		"pod that asks for it":                   {kubernetes{"serviceaccounts": named1("shop", "web", `,"automountServiceAccountToken":false`), "pods": named1("shop", "web", `,"spec":{"serviceAccountName":"web","hostPID":true,"automountServiceAccountToken":true}`)}, "not_full"},
+		"account that is not listed":             {kubernetes{"serviceaccounts": ""}, nil},
+		"accounts denied":                        {kubernetes{"serviceaccounts": "!cluster_denied"}, nil},
 	} {
 		k := kubernetes{"serviceaccounts": named1("shop", "web", "")}
 		for _, from := range []kubernetes{base, tc.change} {
@@ -583,7 +592,7 @@ func TestLoadsJoinTemplatesAndPods(t *testing.T) {
 		"jobs": owned("nightly-1", "CronJob", "nightly", `"spec":{}`),
 		"pods": owned("nightly-1-a", "Job", "nightly-1", `"spec":{"containers":[{"image":"nightly"},{"image":"injected"}]},"status":{"phase":"Running"}`) + "," +
 			owned("old-1-a", "Job", "old-1", `"spec":{"containers":[{"image":"done"}]},"status":{"phase":"Succeeded"}`) + "," +
-			`{"metadata":{"namespace":"kube-system","name":"apiserver"},"spec":{"containers":[{"image":"system"}]}}`,
+			`{"metadata":{"namespace":"kube-system","name":"apiserver","ownerReferences":[{"kind":"DaemonSet","name":"a","controller":true}]},"spec":{"containers":[{"image":"system"}]}}`,
 	}
 	res := dangersIn(t, "plain", k, nil, "kube_floating_image")
 	var got []string
@@ -592,7 +601,7 @@ func TestLoadsJoinTemplatesAndPods(t *testing.T) {
 		got = append(got, r.Get("id").(string)+" "+users)
 	}
 	slices.Sort(got)
-	if want := []string{"injected cronjob/shop/nightly", "nightly cronjob/shop/nightly", "running deployment/shop/running", "system pod/kube-system/apiserver"}; !slices.Equal(got, want) {
+	if want := []string{"injected cronjob/shop/nightly", "nightly cronjob/shop/nightly", "running deployment/shop/running", "system daemonset/kube-system/a"}; !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
 	}
 	if last := res.Records[len(res.Records)-1]; last.Get("id") != "system" {
@@ -615,6 +624,22 @@ func TestOpenBindings(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"allfalse", "minetrue"}) {
 		t.Error(got)
+	}
+}
+
+// A wrong EKS name in the config must not show the roles of that cluster.
+func TestPodIdentityNeedsAConfirmedNode(t *testing.T) {
+	k := kubernetes{"nodes": `{"metadata":{"name":"n"},"spec":{"providerID":"aws:///us-east-1a/i-0123456789abcdef0"}}`, "serviceaccounts": named1("shop", "web", ""),
+		"pods": named1("shop", "a", `,"spec":{"serviceAccountName":"web","hostPID":true}`)}
+	for tag, want := range map[string]any{`"platform"`: "from-eks", `"other"`: nil, `null`: nil} {
+		res := dangersIn(t, "platform", k, estate{
+			"ec2 describe-instances": `{"instance_id":"i-0123456789abcdef0","eks_cluster_name":` + tag + `}`,
+			"eks list-clusters ids":  `"platform"`, "eks list-pod-identity-associations ids": `"a-0123456789abcdef0"`,
+			"eks describe-pod-identity-association": `{"association_id":"a-0123456789abcdef0","cluster_name":"platform","namespace":"shop","service_account":"web","role_name":"arn:aws:iam::111111111111:role/from-eks"}`,
+		}, "kube_privileged_workload")
+		if res.Records[0].Get("role") != want || strings.Contains(res.Note, "Pod Identity") != (want == nil) {
+			t.Error(tag, res.Records[0], res.Note)
+		}
 	}
 }
 
