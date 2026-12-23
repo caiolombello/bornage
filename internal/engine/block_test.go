@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/caiolombello/bornage/internal/report"
@@ -100,15 +101,17 @@ func TestTraceBehindVPCBlock(t *testing.T) {
 		for k, v := range base {
 			s[k] = v
 		}
-		asked := false
+		var asked atomic.Bool
 		e := setup(t, func(ctx context.Context, bin string, a ...string) ([]byte, string) {
-			asked = asked || slices.Contains(a, "describe-vpc-block-public-access-options")
+			if slices.Contains(a, "describe-vpc-block-public-access-options") {
+				asked.Store(true)
+			}
 			return s.run(ctx, bin, a...)
 		})
 		rep, err := e.Trace(t.Context(), pick(t, e, "lab-east"), Trace{ID: tc.from, Depth: 1})
 		res := rep.Results[0]
 		ways := slices.ContainsFunc(res.Records, func(r report.Record) bool { return r.Get("direction") == "to_internet" })
-		if err != nil || rep.Failed() || (tc.note == "") != !strings.Contains(res.Note, "VPC Block") || !strings.Contains(res.Note, tc.note) || ways != (tc.from != "subnet-00000003") || asked != ways {
+		if err != nil || rep.Failed() || (tc.note == "") != !strings.Contains(res.Note, "VPC Block") || !strings.Contains(res.Note, tc.note) || ways != (tc.from != "subnet-00000003") || asked.Load() != ways {
 			t.Errorf("%s: %v %q %v", name, err, res.Note, res.Records)
 		}
 	}

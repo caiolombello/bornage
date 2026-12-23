@@ -155,10 +155,14 @@ func (e *Engine) registry(ctx context.Context, t config.Target, in Vulnerable) r
 	}
 	images := r.images
 	total := len(images)
-	scanner := ""
+	scanner, lost := "", ""
 	if named {
 		images = slices.DeleteFunc(slices.Clone(images), func(i *usedImage) bool { return !i.kept.means(i, ask, digest) })
-		if len(images) == 0 && r.complete(listImages) {
+		switch {
+		case len(images) > 0:
+		case r.onlyList(ask, digest):
+			lost = "This name is a list of images for several platforms, and none of its images is known. "
+		case r.complete(listImages):
 			res.Error = problem("not_found")
 			return res
 		}
@@ -179,7 +183,7 @@ func (e *Engine) registry(ctx context.Context, t config.Target, in Vulnerable) r
 	g.reads = sources
 	g.account(&res)
 	res.Observed = total
-	if !r.complete(listImages) || unverified(images) > 0 {
+	if !r.complete(listImages) || unverified(images) > 0 || lost != "" {
 		res.NotChecked = []string{storedType}
 	}
 	if in.About == "" {
@@ -187,7 +191,7 @@ func (e *Engine) registry(ctx context.Context, t config.Target, in Vulnerable) r
 	} else {
 		detail(&res, images, in.About)
 	}
-	res.Note = strings.TrimSpace(imageNotes(images, in, scanner) + " " + res.Note)
+	res.Note = strings.TrimSpace(lost + imageNotes(images, in, scanner) + " " + res.Note)
 	return res
 }
 
@@ -379,6 +383,16 @@ func (e *Engine) onLists(ctx context.Context, t config.Target, repository string
 		out[row[0]] = members(row[1])
 	}
 	return out, ""
+}
+
+// onlyList tells whether a name belongs to a list of images. When that list
+// was not read, its tag is on no image, but it exists.
+func (r *registry) onlyList(ask catalog.Image, digest string) bool {
+	return slices.ContainsFunc(r.rows[listImages], func(row report.Record) bool {
+		p := place{text(row, "repository_name"), text(row, "image_digest")}
+		k := kept{tags: texts(row.Get("image_tags"))}
+		return slices.Contains(r.index, p) && k.means(&usedImage{Image: catalog.Image{Path: p.repository, Digest: p.digest}}, ask, digest)
+	})
 }
 
 // judge gives every image the answer of the source that scans it. About one

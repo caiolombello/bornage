@@ -249,6 +249,24 @@ func TestOperatorReports(t *testing.T) {
 	}
 }
 
+// An examination that proves nothing about the whole image proves nothing about
+// one vulnerability either, unless it lists that one.
+func TestAboutOneInOldReports(t *testing.T) {
+	pod := runs("p", "n", "r.example/a:1", "r.example/a@"+digestA)
+	for name, c := range map[string]struct{ at, about, want string }{
+		"fresh, has it":     {today, "CVE-2026-1", "vulnerable"},
+		"fresh, has others": {today, "CVE-2026-2", ""},
+		"old, has it":       {"2026-09-01T00:00:00Z", "CVE-2026-1", "vulnerable"},
+		"old, has others":   {"2026-09-01T00:00:00Z", "CVE-2026-2", "scan_old 1"},
+	} {
+		res := imagesIn(t, "plain", Vulnerable{About: c.about}, kubernetes{"pods": pod, "nodes": oneNode, "vulnerabilityreports": said(digestA, c.at, debian, hole)}, nil)
+		doubt := strings.HasPrefix(c.want, "scan_old")
+		if (len(res.Records) == 1) != (c.want == "vulnerable") || doubt != slices.Contains(res.NotChecked, "kube_image") || doubt && !strings.Contains(res.Note, c.want) {
+			t.Error(name, res.Records, res.NotChecked, res.Note)
+		}
+	}
+}
+
 func TestImagesInUse(t *testing.T) {
 	ended := strings.Replace(runs("done", "n", "r.example/done:1", "r.example/done@"+digestA), "Running", "Succeeded", 1)
 	cron := func(name, image string, suspended bool) string {

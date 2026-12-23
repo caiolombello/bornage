@@ -257,6 +257,19 @@ func TestRegistryLists(t *testing.T) {
 	if res = registryIn(t, s, Vulnerable{}); len(res.Records) != 4 || !strings.Contains(res.Note, "ecr:BatchGetImage. Their images are shown without a tag") {
 		t.Error(res.Records, res.Note)
 	}
+	// A tag or digest that only the list has is there, even when the list
+	// cannot be read or leads to nothing. One that nothing has is not.
+	for _, reply := range []string{"!access_denied", "!throttled", "[]", `[["` + list + `","{}"]]`} {
+		s[readIndex] = reply
+		for _, about := range []string{"shop/web:latest", "shop/web@" + list, list[:30]} {
+			if res = registryIn(t, s, Vulnerable{About: about}); code(res) != "" || !slices.Equal(res.NotChecked, []string{"ecr_image"}) || !strings.Contains(res.Note, "list of images for several platforms") {
+				t.Error(reply, about, code(res), res.NotChecked, res.Note)
+			}
+		}
+		if res = registryIn(t, s, Vulnerable{About: "shop/web:2.0"}); code(res) != "not_found" {
+			t.Error(reply, code(res))
+		}
+	}
 }
 
 // Limits are told, and never read as good news.
