@@ -82,7 +82,7 @@ func aws(args []string) {
 	if operation == "sts get-caller-identity" {
 		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"}
 	} else {
-		expected, native, paged, known := expect(operation, account.Region)
+		expected, native, paged, known := expect(operation, account)
 		given := map[string][]string{}
 		if !known || len(flags) < len(expected) || !slices.Equal(flags[:len(expected)], expected) {
 			fail(252, "unexpected operation")
@@ -109,7 +109,10 @@ func aws(args []string) {
 		if args[1] == "denied" && strings.HasPrefix(operation, "rds ") {
 			fail(254, "An error occurred (AccessDenied) when calling the DescribeDBInstances operation: User: "+fixture.Secret+" is not authorized to perform: rds:DescribeDBInstances")
 		}
-		data = fixture.Narrow(fixture.Response(account, operation), given)
+		data = fixture.Answer(account, operation, given)
+		if missing, ok := data.(fixture.Missing); ok {
+			fail(254, "aws: [ERROR]: An error occurred ("+missing.Code+") when calling the operation: "+fixture.Secret)
+		}
 	}
 	out, err := jmespath.Search(expression, fixture.Normalize(data))
 	if err != nil {
@@ -120,15 +123,18 @@ func aws(args []string) {
 
 // expect returns the fixed arguments and the paging of a catalog operation, or
 // of a step that comes before one.
-func expect(operation, region string) (fixed []string, native, paged, known bool) {
-	if op := catalog.Find(operation); op != nil {
-		for _, a := range op.Extra {
-			fixed = append(fixed, strings.ReplaceAll(a, "{region}", region))
+func expect(operation string, account fixture.Account) (fixed []string, native, paged, known bool) {
+	fill := func(args []string) (out []string) {
+		for _, a := range args {
+			out = append(out, strings.NewReplacer("{region}", account.Region, "{account}", account.ID).Replace(a))
 		}
-		return fixed, op.NativePageSize, !op.Unpaged, true
+		return out
+	}
+	if op := catalog.Find(operation); op != nil {
+		return fill(op.Extra), op.NativePageSize, !op.Unpaged, true
 	}
 	if s := step(operation); s != nil {
-		return nil, s.NativePageSize, true, true
+		return fill(s.Extra), s.NativePageSize, true, true
 	}
 	return nil, false, false, false
 }
@@ -168,6 +174,9 @@ func parents(flags []string, operation string, out map[string][]string) bool {
 	want := 0
 	if op := catalog.Find(operation); op != nil {
 		want = len(op.Steps)
+		if len(op.Public) > 0 && slices.Equal(out[op.Public[0]], op.Public[1:]) {
+			want++
+		}
 	} else if operation == "ecs list-services" || operation == "eks list-nodegroups" {
 		want = 1
 	}

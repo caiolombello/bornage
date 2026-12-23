@@ -10,6 +10,7 @@ var problems = map[string]report.Problem{
 	"access_denied":         {Hint: "the role lacks this read action, compare it with: bornage policy"},
 	"throttled":             {Hint: "AWS is limiting requests, wait and use fewer targets", Retryable: true},
 	"gone":                  {Hint: "the resource disappeared during the read, run it again", Retryable: true},
+	"unset":                 {Hint: "nothing is configured for this resource"},
 	"profile_not_found":     {Hint: "the profile in the bornage config does not exist in the AWS config"},
 	"credentials_missing":   {Hint: "the profile has no usable credentials, sign in outside bornage"},
 	"credentials_rejected":  {Hint: "AWS rejected these credentials, check the profile outside bornage"},

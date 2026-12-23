@@ -6,8 +6,9 @@ import (
 )
 
 // Policy renders the least-privilege IAM policy for a set of operations.
-// None of these list actions support resource-level permissions, so the
-// Region condition is the narrowest restriction available.
+// Most of these actions support no resource-level permissions, and the others
+// must cover every bucket, function and snapshot. The Region condition is the
+// narrowest restriction that holds for all of them.
 //
 // Lambda decrypts environment variables for anyone who may list functions,
 // unless the caller is denied kms:Decrypt. bornage drops them, but the role

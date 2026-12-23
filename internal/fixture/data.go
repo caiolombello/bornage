@@ -53,7 +53,9 @@ func Response(a Account, operation string) any {
 	sg := func(names ...string) list {
 		out := list{}
 		for _, n := range names {
-			out = append(out, obj{"GroupId": id("sg-", n), "GroupName": n})
+			if n != "" {
+				out = append(out, obj{"GroupId": id("sg-", n), "GroupName": n})
+			}
 		}
 		return out
 	}
@@ -102,7 +104,7 @@ func Response(a Account, operation string) any {
 					"IamInstanceProfile":  obj{"Arn": fmt.Sprintf("arn:aws:iam::%s:instance-profile/%s", a.ID, h.group), "Id": "AIPAEXAMPLEEXAMPLE000"},
 					"BlockDeviceMappings": list{obj{"DeviceName": "/dev/xvda", "Ebs": obj{"VolumeId": id("vol-", h.name), "Status": "attached", "AttachTime": stamp(i), "DeleteOnTermination": true}}},
 					"NetworkInterfaces":   list{obj{"NetworkInterfaceId": id("eni-", h.name), "OwnerId": a.ID, "Status": "in-use", "SubnetId": id("subnet-", h.subnet), "VpcId": vpc, "Groups": sg(h.group)}},
-					"MetadataOptions":     obj{"State": "applied", "HttpTokens": "required", "HttpPutResponseHopLimit": 1, "HttpEndpoint": "enabled"},
+					"MetadataOptions":     obj{"State": "applied", "HttpTokens": map[bool]string{true: "optional", false: "required"}[h.name == "bastion"], "HttpPutResponseHopLimit": 1, "HttpEndpoint": "enabled"},
 					"CpuOptions":          obj{"CoreCount": 2, "ThreadsPerCore": 1}, "Monitoring": obj{"State": "disabled"},
 					"EbsOptimized": true, "EnaSupport": true, "Hypervisor": "xen", "RootDeviceName": "/dev/xvda", "RootDeviceType": "ebs",
 					"VirtualizationType": "hvm", "SourceDestCheck": true, "AmiLaunchIndex": 0, "ClientToken": Secret, "ProductCodes": list{},
@@ -130,7 +132,7 @@ func Response(a Account, operation string) any {
 		}{{"edge", "", true}, {"app", "edge", false}, {"data", "app", false}, {"bastion", "", true}, {"legacy", "", false}} {
 			rules := list{}
 			if g.open {
-				rules = append(rules, obj{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": list{obj{"CidrIp": "0.0.0.0/0"}}, "Ipv6Ranges": list{}, "UserIdGroupPairs": list{}})
+				rules = append(rules, obj{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": list{obj{"CidrIp": "0.0.0.0/0"}}, "Ipv6Ranges": list{obj{"CidrIpv6": "::/0"}}, "UserIdGroupPairs": list{}})
 			}
 			if g.from != "" {
 				rules = append(rules, obj{"IpProtocol": "tcp", "FromPort": 8080, "ToPort": 8080, "IpRanges": list{}, "Ipv6Ranges": list{}, "UserIdGroupPairs": list{obj{"GroupId": id("sg-", g.from), "UserId": a.ID}}})
@@ -142,7 +144,19 @@ func Response(a Account, operation string) any {
 	case "ec2 describe-network-interfaces":
 		interfaces := list{}
 		face := func(name, kind, subnet, group string, attachment obj) {
-			interfaces = append(interfaces, obj{"NetworkInterfaceId": id("eni-", name), "Status": "in-use", "InterfaceType": kind, "Description": Secret,
+			address := obj{"PrivateIpAddress": "10.20.9.10", "Primary": true}
+			requester := any(nil)
+			switch name {
+			case "bastion":
+				address["Association"] = obj{"PublicIp": "203.0.113.11", "IpOwnerId": a.ID}
+			case "egress":
+				address["Association"] = obj{"PublicIp": "203.0.113.10", "IpOwnerId": a.ID}
+			case "storefront":
+				address["Association"], requester = obj{"PublicIp": "203.0.113.20", "IpOwnerId": "amazon-elb"}, "amazon-elb"
+			case "receipts":
+				requester = Secret
+			}
+			interfaces = append(interfaces, obj{"PrivateIpAddresses": list{address}, "RequesterId": requester, "NetworkInterfaceId": id("eni-", name), "Status": "in-use", "InterfaceType": kind, "Description": Secret,
 				"PrivateIpAddress": "10.20.9.10", "OwnerId": a.ID, "SubnetId": id("subnet-", subnet), "VpcId": vpc, "Groups": sg(group), "Attachment": attachment})
 		}
 		for _, h := range hosts {
@@ -150,7 +164,7 @@ func Response(a Account, operation string) any {
 		}
 		face("storefront", "interface", "public-a", "edge", obj{"Status": "attached"})
 		face("orders", "interface", "data-a", "data", obj{"Status": "attached"})
-		face("egress", "nat_gateway", "public-a", "edge", obj{"Status": "attached"})
+		face("egress", "nat_gateway", "public-a", "", obj{"Status": "attached"})
 		face("logs-a", "vpc_endpoint", "app-a", "app", obj{"Status": "attached"})
 		face("logs-b", "vpc_endpoint", "app-b", "app", obj{"Status": "attached"})
 		face("receipts", "lambda", "app-a", "app", obj{"Status": "attached"})
@@ -285,6 +299,60 @@ func Response(a Account, operation string) any {
 	case "s3api list-buckets":
 		return obj{"Buckets": list{obj{"Name": "shop-assets." + a.Region, "CreationDate": stamp(1), "BucketRegion": a.Region}, obj{"Name": "shop-logs-" + a.ID, "CreationDate": stamp(-90), "BucketRegion": a.Region}},
 			"Owner": obj{"ID": Secret}}
+	case "s3control get-public-access-block": // the account blocks access lists only
+		return obj{"PublicAccessBlockConfiguration": obj{"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": false, "RestrictPublicBuckets": false}}
+	case "s3api get-public-access-block":
+		return Missing{"NoSuchPublicAccessBlockConfiguration"}
+	case "s3api get-bucket-policy-status":
+		return obj{"PolicyStatus": obj{"IsPublic": true}}
+	case "s3api get-bucket-acl":
+		return obj{"Owner": obj{"ID": Secret, "DisplayName": Secret}, "Grants": list{
+			obj{"Grantee": obj{"ID": Secret, "DisplayName": Secret, "Type": "CanonicalUser"}, "Permission": "FULL_CONTROL"},
+			obj{"Grantee": obj{"Type": "Group", "URI": "http://acs.amazonaws.com/groups/global/AllUsers"}, "Permission": "READ"}}}
+	case "ec2 describe-instance-image-metadata":
+		rows := list{}
+		for i, h := range hosts {
+			image := obj{"ImageId": id("ami-", "base"), "Name": "base-2026-03", "OwnerId": a.ID, "ImageOwnerAlias": a.ID, "State": "available", "IsPublic": false, "CreationDate": "2026-03-01T06:03:47Z", "DeprecationTime": "2028-03-01T06:05:00Z"}
+			if h.name == "bastion" { // a public image from an account that AWS does not vouch for
+				image["ImageId"], image["Name"], image["OwnerId"], image["ImageOwnerAlias"], image["IsPublic"] = id("ami-", "found"), "ubuntu-24.04-server", "999999999999", "999999999999", true
+			}
+			rows = append(rows, obj{"InstanceId": id("i-", h.name), "OwnerId": a.ID, "State": obj{"Name": h.state}, "LaunchTime": stamp(i), "ImageMetadata": image, "Tags": tags(h.name)})
+		}
+		return obj{"InstanceImageMetadata": rows}
+	case "ec2 describe-images":
+		image := func(name string, public bool) obj {
+			return obj{"ImageId": id("ami-", name), "Name": name, "OwnerId": a.ID, "State": "available", "Public": public, "CreationDate": "2026-03-01T06:03:47.000Z", "Description": Secret}
+		}
+		return obj{"Images": list{image("base", false), image("workshop", true)}}
+	case "ec2 describe-snapshots":
+		disk := func(name string, encrypted bool) obj {
+			return obj{"SnapshotId": id("snap-", name), "VolumeId": id("vol-", "bastion"), "OwnerId": a.ID, "State": "completed", "VolumeSize": 40, "Encrypted": encrypted, "StartTime": "2026-03-07T09:00:00.123000+00:00", "Description": Secret, "Tags": tags(name)}
+		}
+		return obj{"Snapshots": list{disk("nightly", true), disk("workshop", false)}}
+	case "ec2 get-snapshot-block-public-access-state":
+		return obj{"State": "unblocked", "ManagedBy": "account"}
+	case "lambda list-function-url-configs":
+		url := func(name, auth string) obj {
+			return obj{"FunctionUrl": Secret, "FunctionArn": arn("lambda", "function:"+name), "AuthType": auth, "CreationTime": "2026-02-11T12:00:00.000Z", "InvokeMode": "BUFFERED"}
+		}
+		return obj{"FunctionUrlConfigs": list{url("receipts", "AWS_IAM"), url("thumbnails", "NONE")}}
+	case "rds describe-db-snapshots":
+		return obj{"DBSnapshots": list{obj{"DBSnapshotIdentifier": "orders-before-upgrade", "SnapshotType": "manual"}, obj{"DBSnapshotIdentifier": "reporting-demo", "SnapshotType": "manual"}}}
+	case "rds describe-db-snapshot-attributes":
+		return sharedWith("DBSnapshot", "orders-before-upgrade", "reporting-demo")
+	case "rds describe-db-cluster-snapshots":
+		return obj{"DBClusterSnapshots": list{obj{"DBClusterSnapshotIdentifier": "ledger-audit", "SnapshotType": "manual"}}}
+	case "rds describe-db-cluster-snapshot-attributes":
+		return sharedWith("DBClusterSnapshot", "ledger-audit", "")
+	case "accessanalyzer list-analyzers":
+		return obj{"analyzers": list{obj{"arn": arn("access-analyzer", "analyzer/outside"), "name": "outside", "type": "ACCOUNT", "status": "ACTIVE", "createdAt": "2026-03-01T06:03:47+00:00"}}}
+	case "accessanalyzer list-findings":
+		finding := func(n int, resource, kind string, public bool) obj {
+			return obj{"id": fmt.Sprintf("00000000-0000-4000-8000-%012d", n), "resource": resource, "resourceType": kind, "resourceOwnerAccount": a.ID, "isPublic": public, "status": "ACTIVE",
+				"principal": obj{"AWS": Secret}, "condition": obj{"aws:SourceIp": Secret}, "action": list{"sqs:SendMessage"}, "createdAt": "2026-03-01T06:03:47+00:00"}
+		}
+		return obj{"findings": list{finding(1, arn("sqs", "inbox"), "AWS::SQS::Queue", true), finding(2, arn("sqs", "partner"), "AWS::SQS::Queue", false),
+			finding(3, "arn:aws:s3:::shop-assets."+a.Region, "AWS::S3::Bucket", true)}}
 	case "autoscaling describe-auto-scaling-groups":
 		group := func(name string, from, to int) obj {
 			members := list{}
@@ -301,7 +369,7 @@ func Response(a Account, operation string) any {
 	case "rds describe-db-instances":
 		db := func(name, engine, version string, public bool) obj {
 			return obj{"DBInstanceIdentifier": name, "DBInstanceArn": arn("rds", "db:"+name), "DBInstanceStatus": "available", "Engine": engine, "EngineVersion": version,
-				"DBInstanceClass": "db.r7g.large", "MasterUsername": Secret, "MultiAZ": !public, "PubliclyAccessible": public, "StorageEncrypted": true, "DeletionProtection": !public, "BackupRetentionPeriod": 7,
+				"DBInstanceClass": "db.r7g.large", "MasterUsername": Secret, "Endpoint": obj{"Address": Secret, "Port": 5432}, "MultiAZ": !public, "PubliclyAccessible": public, "StorageEncrypted": true, "DeletionProtection": !public, "BackupRetentionPeriod": 7,
 				"DBSubnetGroup":     obj{"VpcId": vpc, "Subnets": list{obj{"SubnetIdentifier": id("subnet-", "data-a")}, obj{"SubnetIdentifier": id("subnet-", "data-b")}}},
 				"VpcSecurityGroups": list{obj{"VpcSecurityGroupId": id("sg-", "data"), "Status": "active"}}}
 		}
@@ -349,6 +417,37 @@ func Response(a Account, operation string) any {
 	return nil
 }
 
+// Missing is the error code AWS answers with when nothing is configured.
+type Missing struct{ Code string }
+
+// Answer returns what AWS says about the items a call named.
+func Answer(a Account, operation string, flags map[string][]string) any {
+	about := func(flag, prefix string) bool {
+		return len(flags[flag]) == 1 && strings.HasPrefix(flags[flag][0], prefix)
+	}
+	switch {
+	case operation == "s3api get-public-access-block" && about("--bucket", "shop-logs"):
+		return obj{"PublicAccessBlockConfiguration": obj{"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": true, "RestrictPublicBuckets": true}}
+	case operation == "s3api get-bucket-policy-status" && about("--bucket", "shop-logs"):
+		return Missing{"NoSuchBucketPolicy"}
+	case strings.HasPrefix(operation, "rds describe-db-") && strings.HasSuffix(operation, "-snapshot-attributes"):
+		for _, names := range flags {
+			return Response(a, operation).(map[string]any)[names[0]]
+		}
+	}
+	return Narrow(Response(a, operation), flags)
+}
+
+// sharedWith answers for a snapshot shared with one account and for one shared
+// with everyone, by name.
+func sharedWith(kind, one, all string) obj {
+	answer := func(name string, with ...any) obj {
+		return obj{kind + "AttributesResult": obj{kind + "Identifier": name, kind + "Attributes": list{
+			obj{"AttributeName": "restore", "AttributeValues": append(list{}, with...)}}}}
+	}
+	return obj{one: answer(one, "999999999999"), all: answer(all, "all")}
+}
+
 // Narrow keeps the items a call asked for by name, as AWS does. The parent of
 // a service or a node group is part of its ARN.
 func Narrow(v any, flags map[string][]string) any {
@@ -387,6 +486,11 @@ func belongs(item any, flags map[string][]string) bool {
 		switch flag {
 		case "--load-balancer-arn":
 			ok = slices.Contains(want, field("LoadBalancerArn"))
+		case "--function-name":
+			ok = strings.HasSuffix(field("FunctionArn"), ":function:"+want[0])
+		case "--restorable-by-user-ids": // only the unencrypted one can be public
+			encrypted, _ := item.(obj)["Encrypted"].(bool)
+			ok = !encrypted
 		case "--clusters":
 			ok = slices.Contains(want, field("clusterArn"))
 		case "--services":

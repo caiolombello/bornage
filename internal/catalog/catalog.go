@@ -19,16 +19,20 @@ type Field struct {
 	Default  bool     // returned when no fields are requested
 	Volatile bool     // changes on its own, so diff ignores it
 	Enum     []string // accepted filter values, checked before anything runs
+	// Arg takes the value from this argument of the call instead of the
+	// answer, for an API that does not repeat what it was asked about.
+	Arg string
 }
 
 // Step lists the values that the next call takes as an argument, for an API
 // that answers for one parent, or only for names it is given.
 type Step struct {
 	Command string
-	Items   string // JMESPath to a list of strings
-	Flag    string // argument of every later call
-	Batch   int    // values per call, one when zero
-	ARN     bool   // the values are ARNs, not names
+	Extra   []string // the same as in Op
+	Items   string   // JMESPath to a list of strings
+	Flag    string   // argument of every later call
+	Batch   int      // values per call, one when zero
+	ARN     bool     // the values are ARNs, not names
 	Action  string
 	// NativePageSize is the same as in Op.
 	NativePageSize bool
@@ -42,8 +46,11 @@ type Op struct {
 	Items   string   // JMESPath of the item list
 	Group   string   // optional parent list when ownership sits on the parent
 	Owner   string   // JMESPath of an account ID or ARN that must match the target
-	Extra   []string // fixed additional arguments, {region} becomes the target's Region
-	Steps   []Step   // lists read first, whose values become arguments
+	Extra   []string // fixed additional arguments, {region} and {account} become those of the target
+	// Public holds the arguments that limit the list to what is shared with
+	// everyone, when the answer itself does not say.
+	Public []string
+	Steps  []Step // lists read first, whose values become arguments
 	// PageSize is how many items to ask for per request, 100 when zero.
 	PageSize int
 	// NativePageSize marks an API parameter called PageSize. The AWS CLI then
@@ -52,9 +59,15 @@ type Op struct {
 	// Unpaged marks an API that returns everything at once. The AWS CLI then
 	// knows neither --max-items nor --page-size.
 	Unpaged bool
-	Table   string  // Steampipe table, empty when not available through SQL
-	Action  string  // IAM action required
-	Fields  []Field // Fields[0] is the item key
+	// Unset marks an API that answers with an error when nothing is
+	// configured. The item is then returned without values.
+	Unset bool
+	// OnRequest keeps an operation with one call per bucket, function or
+	// snapshot out of a snapshot that names no operations.
+	OnRequest bool
+	Table     string  // Steampipe table, empty when not available through SQL
+	Action    string  // IAM action required
+	Fields    []Field // Fields[0] is the item key
 }
 
 func (o *Op) Name() string { return o.Service + " " + o.Command }
@@ -140,8 +153,51 @@ var (
 	certTypes      = []string{"IMPORTED", "AMAZON_ISSUED", "PRIVATE"}
 )
 
+const (
+	world     = "IpRanges[?CidrIp=='0.0.0.0/0']"
+	worldIPv6 = "Ipv6Ranges[?CidrIpv6=='::/0']"
+	everyone  = "Grantee.URI=='http://acs.amazonaws.com/groups/global/AllUsers'"
+	anyone    = "Grantee.URI=='http://acs.amazonaws.com/groups/global/AuthenticatedUsers'"
+	igw       = "[?starts_with(@,'igw-')]"
+)
+
+// openPorts lists what the matching rules open: all, icmp, tcp/443 or
+// tcp/8000-8100.
+func openPorts(match string) string {
+	rules := func(more string) string { return "IpPermissions[?" + match + "&&" + more + "]." }
+	const ported = "IpProtocol!='-1'&&FromPort!=`null`&&!starts_with(IpProtocol,'icmp')"
+	return "[" + strings.Join([]string{
+		rules("IpProtocol=='-1'") + "join('',['all'])",
+		rules("IpProtocol!='-1'&&(FromPort==`null`||starts_with(IpProtocol,'icmp'))") + "IpProtocol",
+		rules(ported+"&&FromPort==ToPort") + "join('/',[IpProtocol,to_string(FromPort)])",
+		rules(ported+"&&FromPort!=ToPort") + "join('/',[IpProtocol,join('-',[to_string(FromPort),to_string(ToPort)])])",
+	}, ",") + "][] | [?@]"
+}
+
 func name() Field {
 	return Field{Name: "name", Path: nameTag, SQL: "tags ->> 'Name'", Kind: Text}
+}
+
+// buckets lists the buckets of the target's Region, as s3api list-buckets does.
+var buckets = []Step{{Command: "list-buckets", Extra: []string{"--bucket-region", "{region}"}, Items: "Buckets[].Name", Flag: "--bucket", Action: "s3:ListAllMyBuckets"}}
+
+// S3 answers about one bucket without repeating its name.
+var bucketName = Field{Name: "bucket_name", Arg: "--bucket", Kind: Slug, Default: true}
+
+func accessBlock(key Field) []Field {
+	return []Field{key,
+		{Name: "ignore_public_acls", Path: "IgnorePublicAcls", Kind: Bool, Default: true},
+		{Name: "restrict_public_buckets", Path: "RestrictPublicBuckets", Kind: Bool, Default: true},
+		{Name: "block_public_acls", Path: "BlockPublicAcls", Kind: Bool, Default: true},
+		{Name: "block_public_policy", Path: "BlockPublicPolicy", Kind: Bool, Default: true}}
+}
+
+// sharing says who may restore a database snapshot.
+func sharing(key, path, attributes string) []Field {
+	with := attributes + "[?AttributeName=='restore'].AttributeValues[]"
+	return []Field{{Name: key, Path: path, Kind: Slug, Default: true},
+		{Name: "is_public", Path: "contains(not_null(" + with + ",`[]`),'all')", Kind: Bool, Default: true},
+		{Name: "shared_account_ids", Path: with + " | [?@!='all']", Kind: Account, List: true, Default: true}}
 }
 
 // Ops is ordered for display. Adding an entry widens what an agent can read,
@@ -164,7 +220,55 @@ var Ops = []Op{
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Ref: "subnet"},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
 			{Name: "security_group_ids", Path: "SecurityGroups[].GroupId", Kind: ID, List: true, Ref: "security_group"},
+			{Name: "imds_v1", Path: "MetadataOptions.HttpEndpoint=='enabled'&&MetadataOptions.HttpTokens=='optional'", Kind: Bool},
 		},
+	},
+	{
+		// Who published the image behind each instance. AWS puts the account ID
+		// in the alias when there is none, which would hide the difference.
+		Service: "ec2", Command: "describe-instance-image-metadata", Node: "instance_image", PageSize: 1000, Items: "InstanceImageMetadata",
+		Owner: "OwnerId", Action: "ec2:DescribeInstanceImageMetadata",
+		Fields: []Field{
+			{Name: "instance_id", Path: "InstanceId", Kind: ID, Default: true},
+			{Name: "image_id", Path: "ImageMetadata.ImageId", Kind: ID, Default: true},
+			{Name: "image_owner_alias", Path: "[ImageMetadata][?ImageOwnerAlias!=OwnerId].ImageOwnerAlias | [0]", Kind: Slug, Default: true},
+			{Name: "image_owner_id", Path: "ImageMetadata.OwnerId", Kind: Account, Default: true},
+			{Name: "image_public", Path: "ImageMetadata.IsPublic", Kind: Bool, Default: true},
+			{Name: "image_name", Path: "ImageMetadata.Name", Kind: Text},
+			{Name: "image_deprecation_time", Path: "ImageMetadata.DeprecationTime", Kind: Time},
+		},
+	},
+	{
+		Service: "ec2", Command: "describe-images", Node: "image", PageSize: 1000, Items: "Images",
+		Extra: []string{"--owners", "self"}, Owner: "OwnerId",
+		Table: "aws_ec2_ami", Action: "ec2:DescribeImages",
+		Fields: []Field{
+			{Name: "image_id", Path: "ImageId", SQL: "image_id", Kind: ID, Default: true},
+			{Name: "name", Path: "Name", SQL: "name", Kind: Text, Default: true},
+			{Name: "state", Path: "State", SQL: "state", Kind: Slug, Default: true},
+			{Name: "public", Path: "Public", SQL: "public", Kind: Bool, Default: true},
+			{Name: "creation_date", Path: "CreationDate", SQL: "creation_date", Kind: Time, Default: true},
+		},
+	},
+	{
+		Service: "ec2", Command: "describe-snapshots", Node: "snapshot", PageSize: 1000, Items: "Snapshots",
+		Extra: []string{"--owner-ids", "self"}, Public: []string{"--restorable-by-user-ids", "all"}, Owner: "OwnerId",
+		Table: "aws_ebs_snapshot", Action: "ec2:DescribeSnapshots",
+		Fields: []Field{
+			{Name: "snapshot_id", Path: "SnapshotId", SQL: "snapshot_id", Kind: ID, Default: true},
+			{Name: "state", Path: "State", SQL: "state", Kind: Slug, Default: true},
+			{Name: "volume_size", Path: "VolumeSize", SQL: "volume_size", Kind: Number, Default: true},
+			{Name: "encrypted", Path: "Encrypted", SQL: "encrypted", Kind: Bool, Default: true},
+			{Name: "start_time", Path: "StartTime", SQL: "start_time", Kind: Time, Default: true},
+			name(),
+			{Name: "volume_id", Path: "VolumeId", SQL: "volume_id", Kind: ID},
+		},
+	},
+	{
+		// block-all-sharing also makes snapshots private that are still shared.
+		Service: "ec2", Command: "get-snapshot-block-public-access-state", Node: "snapshot_sharing", Items: "[@]",
+		Action: "ec2:GetSnapshotBlockPublicAccessState", Unpaged: true,
+		Fields: []Field{{Name: "state", Path: "State", Kind: Slug, Default: true}},
 	},
 	{
 		Service: "ec2", Command: "describe-volumes", Node: "volume", PageSize: 1000, Items: "Volumes",
@@ -193,6 +297,8 @@ var Ops = []Op{
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc", Default: true},
 			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
 			{Name: "world_open_rules", Path: "length(not_null(IpPermissions,`[]`)[?IpRanges[?CidrIp=='0.0.0.0/0'] || Ipv6Ranges[?CidrIpv6=='::/0']])", Kind: Number, Default: true},
+			{Name: "world_open_ports", Path: openPorts(world), Kind: Slug, List: true, Default: true},
+			{Name: "world_open_ports_ipv6", Path: openPorts(worldIPv6), Kind: Slug, List: true},
 			{Name: "ingress_group_ids", Path: "IpPermissions[].UserIdGroupPairs[].GroupId", Kind: ID, List: true, Ref: "security_group"},
 			{Name: "egress_group_ids", Path: "IpPermissionsEgress[].UserIdGroupPairs[].GroupId", Kind: ID, List: true, Ref: "security_group"},
 		},
@@ -208,6 +314,9 @@ var Ops = []Op{
 			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Ref: "subnet"},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
+			{Name: "public_ips", Path: "PrivateIpAddresses[].Association.PublicIp", Kind: IP, List: true},
+			{Name: "ipv6_addresses", Path: "Ipv6Addresses[].Ipv6Address", Kind: IP, List: true},
+			{Name: "managed_by", Path: "[RequesterId][?@] | [?starts_with(@,'amazon-')] | [0]", Kind: Slug},
 			{Name: "attached_instance_id", Path: "Attachment.InstanceId", SQL: "attached_instance_id", Kind: ID, Ref: "instance"},
 			{Name: "security_group_ids", Path: "Groups[].GroupId", Kind: ID, List: true, Ref: "security_group"},
 		},
@@ -252,7 +361,8 @@ var Ops = []Op{
 			name(),
 			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
 			{Name: "subnet_ids", Path: "Associations[].SubnetId", Kind: ID, List: true, Ref: "subnet"},
-			{Name: "internet_gateway_ids", Path: "Routes[].GatewayId | [?starts_with(@,'igw-')]", Kind: ID, List: true, Ref: "internet_gateway"},
+			{Name: "internet_gateway_ids", Path: "Routes[].GatewayId | " + igw, Kind: ID, List: true, Ref: "internet_gateway"},
+			{Name: "ipv6_internet_gateway_ids", Path: "Routes[?DestinationIpv6CidrBlock].GatewayId | " + igw, Kind: ID, List: true},
 			{Name: "vpc_endpoint_ids", Path: "Routes[].GatewayId | [?starts_with(@,'vpce-')]", Kind: ID, List: true, Ref: "vpc_endpoint"},
 			{Name: "nat_gateway_ids", Path: "Routes[].NatGatewayId", Kind: ID, List: true, Ref: "nat_gateway"},
 			{Name: "network_interface_ids", Path: "Routes[].NetworkInterfaceId", Kind: ID, List: true, Ref: "network_interface"},
@@ -388,6 +498,7 @@ var Ops = []Op{
 			{Name: "engine_version", Path: "EngineVersion", SQL: "engine_version", Kind: Slug, Default: true},
 			{Name: "class", Path: "DBInstanceClass", SQL: "class", Kind: Slug, Default: true},
 			{Name: "multi_az", Path: "MultiAZ", SQL: "multi_az", Kind: Bool},
+			{Name: "port", Path: "Endpoint.Port", SQL: "endpoint_port", Kind: Number},
 			{Name: "publicly_accessible", Path: "PubliclyAccessible", SQL: "publicly_accessible", Kind: Bool},
 			{Name: "storage_encrypted", Path: "StorageEncrypted", SQL: "storage_encrypted", Kind: Bool},
 			{Name: "deletion_protection", Path: "DeletionProtection", SQL: "deletion_protection", Kind: Bool},
@@ -479,7 +590,7 @@ var Ops = []Op{
 			{Name: "status", Path: "status", Kind: Slug, Default: true},
 			{Name: "version", Path: "version", Kind: Slug, Default: true},
 			{Name: "endpoint_public_access", Path: "resourcesVpcConfig.endpointPublicAccess", Kind: Bool, Default: true},
-			{Name: "endpoint_open_to_world", Path: "resourcesVpcConfig.endpointPublicAccess&&contains(not_null(resourcesVpcConfig.publicAccessCidrs,`[]`),'0.0.0.0/0')", Kind: Bool, Default: true},
+			{Name: "endpoint_open_to_world", Path: "resourcesVpcConfig.endpointPublicAccess&&(contains(not_null(resourcesVpcConfig.publicAccessCidrs,`[]`),'0.0.0.0/0')||contains(not_null(resourcesVpcConfig.publicAccessCidrs,`[]`),'::/0'))", Kind: Bool, Default: true},
 			{Name: "endpoint_private_access", Path: "resourcesVpcConfig.endpointPrivateAccess", Kind: Bool},
 			{Name: "created_at", Path: "createdAt", Kind: Time},
 			{Name: "vpc_id", Path: "resourcesVpcConfig.vpcId", Kind: ID, Ref: "vpc"},
@@ -511,14 +622,88 @@ var Ops = []Op{
 	},
 	{
 		// The response names no account. The identity check before the read is
-		// what ties it to the target. Settings such as public access take
-		// several calls per bucket and are not read.
+		// what ties it to the target.
 		Service: "s3api", Command: "list-buckets", Node: "bucket", PageSize: 1000, Items: "Buckets",
 		Extra: []string{"--bucket-region", "{region}"}, Action: "s3:ListAllMyBuckets",
 		Fields: []Field{
 			{Name: "name", Path: "Name", Kind: Slug, Default: true},
 			{Name: "creation_date", Path: "CreationDate", Kind: Time, Default: true},
 			{Name: "region", Path: "BucketRegion", Kind: Slug, Default: true},
+		},
+	},
+	{
+		// The account settings include what the organization enforces.
+		Service: "s3control", Command: "get-public-access-block", Node: "account_access_block", Items: "[PublicAccessBlockConfiguration]",
+		Extra: []string{"--account-id", "{account}"}, Action: "s3:GetAccountPublicAccessBlock", Unpaged: true, Unset: true,
+		Fields: accessBlock(Field{Name: "account_id", Arg: "--account-id", Kind: Account, Default: true}),
+	},
+	{
+		Service: "s3api", Command: "get-public-access-block", Node: "bucket_access_block", Items: "[PublicAccessBlockConfiguration]",
+		Steps: buckets, Action: "s3:GetBucketPublicAccessBlock", Unpaged: true, Unset: true, OnRequest: true,
+		Fields: accessBlock(bucketName),
+	},
+	{
+		Service: "s3api", Command: "get-bucket-policy-status", Node: "bucket_policy_status", Items: "[PolicyStatus]",
+		Steps: buckets, Action: "s3:GetBucketPolicyStatus", Unpaged: true, Unset: true, OnRequest: true,
+		Fields: []Field{bucketName, {Name: "is_public", Path: "IsPublic", Kind: Bool, Default: true}},
+	},
+	{
+		// Who owns the bucket and which accounts hold grants is not reported.
+		Service: "s3api", Command: "get-bucket-acl", Node: "bucket_acl", Items: "[@]",
+		Steps: buckets, Action: "s3:GetBucketAcl", Unpaged: true, OnRequest: true,
+		Fields: []Field{bucketName,
+			{Name: "everyone_permissions", Path: "Grants[?" + everyone + "].Permission", Kind: Slug, List: true, Default: true},
+			{Name: "any_aws_account_permissions", Path: "Grants[?" + anyone + "].Permission", Kind: Slug, List: true, Default: true}},
+	},
+	{
+		// The URL itself is not reported.
+		Service: "lambda", Command: "list-function-url-configs", Node: "function_url", Items: "FunctionUrlConfigs", PageSize: 50,
+		Steps: []Step{{Command: "list-functions", Items: "Functions[].FunctionName", Flag: "--function-name", Action: "lambda:ListFunctions"}},
+		Owner: "FunctionArn", Action: "lambda:ListFunctionUrlConfigs", OnRequest: true,
+		Fields: []Field{
+			{Name: "function_arn", Path: "FunctionArn", Kind: ARN, Default: true},
+			{Name: "auth_type", Path: "AuthType", Kind: Slug, Default: true, Enum: []string{"NONE", "AWS_IAM"}},
+			{Name: "creation_time", Path: "CreationTime", Kind: Time, Default: true},
+		},
+	},
+	{
+		// Only manual snapshots can be shared.
+		Service: "rds", Command: "describe-db-snapshot-attributes", Node: "db_snapshot", Items: "[DBSnapshotAttributesResult]",
+		Steps: []Step{{Command: "describe-db-snapshots", Extra: []string{"--snapshot-type", "manual"}, Items: "DBSnapshots[].DBSnapshotIdentifier",
+			Flag: "--db-snapshot-identifier", Action: "rds:DescribeDBSnapshots"}},
+		Action: "rds:DescribeDBSnapshotAttributes", Unpaged: true, OnRequest: true,
+		Fields: sharing("db_snapshot_identifier", "DBSnapshotIdentifier", "DBSnapshotAttributes"),
+	},
+	{
+		Service: "rds", Command: "describe-db-cluster-snapshot-attributes", Node: "db_cluster_snapshot", Items: "[DBClusterSnapshotAttributesResult]",
+		Steps: []Step{{Command: "describe-db-cluster-snapshots", Extra: []string{"--snapshot-type", "manual"}, Items: "DBClusterSnapshots[].DBClusterSnapshotIdentifier",
+			Flag: "--db-cluster-snapshot-identifier", Action: "rds:DescribeDBClusterSnapshots"}},
+		Action: "rds:DescribeDBClusterSnapshotAttributes", Unpaged: true, OnRequest: true,
+		Fields: sharing("db_cluster_snapshot_identifier", "DBClusterSnapshotIdentifier", "DBClusterSnapshotAttributes"),
+	},
+	{
+		Service: "accessanalyzer", Command: "list-analyzers", Node: "analyzer", Items: "analyzers",
+		Owner: "arn", Action: "access-analyzer:ListAnalyzers",
+		Fields: []Field{
+			{Name: "name", Path: "name", Kind: Slug, Default: true},
+			{Name: "type", Path: "type", Kind: Slug, Default: true},
+			{Name: "status", Path: "status", Kind: Slug, Default: true},
+			{Name: "created_at", Path: "createdAt", Kind: Time},
+		},
+	},
+	{
+		// Findings about resource policies, from the analyzers that watch this
+		// account. The conditions and the outside principal are not reported.
+		Service: "accessanalyzer", Command: "list-findings", Node: "access_finding", Items: "findings",
+		Steps: []Step{{Command: "list-analyzers", Items: "analyzers[?type=='ACCOUNT'&&status=='ACTIVE'].arn",
+			Flag: "--analyzer-arn", ARN: true, Action: "access-analyzer:ListAnalyzers"}},
+		Extra: []string{"--filter", `{"status":{"eq":["ACTIVE"]}}`}, Owner: "resourceOwnerAccount", Action: "access-analyzer:ListFindings",
+		Fields: []Field{
+			{Name: "finding_id", Path: "id", Kind: Slug, Default: true},
+			{Name: "resource", Path: "resource", Kind: ARN, Default: true},
+			{Name: "resource_type", Path: "resourceType", Kind: Text, Default: true},
+			{Name: "is_public", Path: "isPublic", Kind: Bool, Default: true},
+			{Name: "created_at", Path: "createdAt", Kind: Time},
 		},
 	},
 	{

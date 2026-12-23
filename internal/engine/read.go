@@ -25,7 +25,12 @@ type read struct {
 	count  *catalog.Field   // groups instead of rows, when set
 	where  []condition
 	sql    bool
-	lists  *lists // shared between reads of one run, may be nil
+	lists  *lists            // shared between reads of one run, may be nil
+	only   func(string) bool // skips values of the last step, may be nil
+	public bool              // limits the list to what everyone may use, see catalog.Op.Public
+	// partial keeps what was read when AWS denies some of the calls, together
+	// with the error. For readers that treat the rest as unknown.
+	partial bool
 }
 
 func decode(data []byte, v any) bool {
@@ -78,7 +83,9 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 		parts = append(parts, "_owner:"+op.Owner)
 	}
 	for _, f := range fields {
-		parts = append(parts, f.Name+":"+f.Path)
+		if f.Arg == "" {
+			parts = append(parts, f.Name+":"+f.Path)
+		}
 	}
 	items := op.Items + "[].{" + strings.Join(parts, ",") + "}"
 	if op.Group != "" {
@@ -101,7 +108,9 @@ func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report
 	var out []report.Record
 	for i := range calls {
 		// Something listed a moment ago can be gone by now. That is not a failure.
-		if codes[i] != "" && (codes[i] != "gone" || len(r.op.Steps) == 0) {
+		if codes[i] == "access_denied" && r.partial {
+			code = codes[i]
+		} else if codes[i] != "" && (codes[i] != "gone" || len(r.op.Steps) == 0) {
 			return nil, false, codes[i]
 		}
 		out, more = append(out, parts[i]...), more || cut[i]
@@ -112,18 +121,34 @@ func (e *Engine) readAWS(ctx context.Context, t config.Target, r read) ([]report
 		return strings.Compare(a.Get(key).(string), b.Get(key).(string))
 	})
 	if len(out) > sourceLimit {
-		return out[:sourceLimit], true, ""
+		return out[:sourceLimit], true, code
 	}
-	return out, more, ""
+	return out, more, code
+}
+
+// fixed fills the target into the arguments that the catalog declares.
+func fixed(t config.Target, args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = strings.NewReplacer("{region}", t.Region, "{account}", t.Account).Replace(a)
+	}
+	return out
 }
 
 func (e *Engine) call(ctx context.Context, t config.Target, r read, extra []string) ([]report.Record, bool, string) {
-	args := []string{r.op.Service, r.op.Command}
-	for _, a := range r.op.Extra {
-		args = append(args, strings.ReplaceAll(a, "{region}", t.Region))
+	args := append([]string{r.op.Service, r.op.Command}, fixed(t, r.op.Extra)...)
+	if r.public {
+		args = append(args, r.op.Public...)
 	}
 	args = append(append(args, extra...), paging(r.op.Unpaged, r.op.NativePageSize, r.op.PageSize)...)
 	data, code := e.aws(ctx, t, append(args, "--query", Projection(r.op, r.fields))...)
+	if code == "unset" && r.op.Unset {
+		empty := map[string]any{}
+		for _, f := range r.fields {
+			empty[f.Name] = nil
+		}
+		return accept([]map[string]any{empty}, false, r, args)
+	}
 	if code != "" {
 		return nil, false, code
 	}
@@ -158,11 +183,24 @@ func (e *Engine) call(ctx context.Context, t config.Target, r read, extra []stri
 			}
 		}
 	}
+	return accept(rows, *reply.More, r, args)
+}
+
+// accept validates the rows of one call, after adding what the answer leaves
+// out because it was in the question.
+func accept(rows []map[string]any, more bool, r read, args []string) ([]report.Record, bool, string) {
+	for _, f := range r.fields {
+		if at := slices.Index(args, f.Arg); f.Arg != "" && at >= 0 && at+1 < len(args) {
+			for _, row := range rows {
+				row[f.Name] = args[at+1]
+			}
+		}
+	}
 	out, ok := validate(rows, r)
 	if !ok {
 		return nil, false, "invalid_response"
 	}
-	return out, *reply.More, ""
+	return out, more, ""
 }
 
 func paging(unpaged, native bool, size int) []string {

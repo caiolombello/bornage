@@ -5,7 +5,8 @@ Checks what a test account rarely shows: request throttling and lists longer
 than the read cap, and that the CLI accepts the calls of multi-step reads. Uses made-up credentials, a temporary HOME and a wrapper that
 sends every AWS CLI call to the local server, so nothing reaches AWS.
 
-Needs Go and AWS CLI v2. Usage: scripts/cli_check.py
+Needs Go and AWS CLI v2. Usage: scripts/cli_check.py [WORD...]
+Words select the cases that contain all of them.
 """
 import json
 import os
@@ -92,6 +93,48 @@ def answer(state, action, params):
         assert params["query"].get("bucket-region") == ["us-east-1"], params
         rows = "".join(f"<Bucket><Name>bucket-{i}</Name><CreationDate>2026-01-02T03:04:05.000Z</CreationDate><BucketRegion>us-east-1</BucketRegion></Bucket>" for i in range(state["items"]))
         return f"<ListAllMyBucketsResult><Buckets>{rows}</Buckets></ListAllMyBucketsResult>"
+    if action == "GetPublicAccessBlock" and params["service"] == "s3control":
+        return '<PublicAccessBlockConfiguration xmlns="http://awss3control.amazonaws.com/doc/2018-08-20/"><IgnorePublicAcls>false</IgnorePublicAcls></PublicAccessBlockConfiguration>'
+    if action == "GetPublicAccessBlock":  # what S3 says about a bucket nobody configured
+        return 404, "<Error><Code>NoSuchPublicAccessBlockConfiguration</Code><Message>The public access block configuration was not found</Message></Error>"
+    if action == "GetBucketPolicyStatus":
+        if params["names"][0] != "bucket-0":
+            return 404, "<Error><Code>NoSuchBucketPolicy</Code><Message>The bucket policy does not exist</Message></Error>"
+        return "<PolicyStatus><IsPublic>true</IsPublic></PolicyStatus>"
+    if action == "GetBucketAcl":
+        everyone = '<Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="Group"><URI>http://acs.amazonaws.com/groups/global/AllUsers</URI></Grantee>'
+        return f"<AccessControlPolicy><Owner><ID>o</ID></Owner><AccessControlList><Grant>{everyone}<Permission>READ</Permission></Grant></AccessControlList></AccessControlPolicy>"
+    if action == "ListFunctions":
+        return json.dumps({"Functions": [{"FunctionName": f"f{i}"} for i in range(state["items"])]})
+    if action == "ListFunctionUrlConfigs":
+        return json.dumps({"FunctionUrlConfigs": [{"FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:{params['names'][0]}", "AuthType": "NONE"}]})
+    if action in ("DescribeDBSnapshots", "DescribeDBClusterSnapshots"):
+        assert params["SnapshotType"] == "manual", params
+        kind = action[8:-1]
+        return xml(action, f"<{kind}s>" + "".join(f"<{kind}><{kind}Identifier>s{i}</{kind}Identifier></{kind}>" for i in range(state["items"])) + f"</{kind}s>")
+    if action in ("DescribeDBSnapshotAttributes", "DescribeDBClusterSnapshotAttributes"):
+        kind = action[8:-10]
+        return xml(action, f"<{kind}AttributesResult><{kind}Identifier>{params[kind + 'Identifier']}</{kind}Identifier><{kind}Attributes><{kind}Attribute>"
+                   f"<AttributeName>restore</AttributeName><AttributeValues><AttributeValue>all</AttributeValue></AttributeValues></{kind}Attribute></{kind}Attributes></{kind}AttributesResult>")
+    if action == "ListAnalyzers":
+        return json.dumps({"analyzers": [{"arn": f"arn:aws:access-analyzer:us-east-1:{ACCOUNT}:analyzer/a", "name": "a", "type": "ACCOUNT", "status": "ACTIVE", "createdAt": "2026-01-02T03:04:05Z"}]})
+    if action == "ListFindings":
+        assert params["body"]["filter"] == {"status": {"eq": ["ACTIVE"]}}, params
+        return json.dumps({"findings": [{"id": f"{i}", "resource": f"arn:aws:sqs:us-east-1:{ACCOUNT}:q{i}", "resourceType": "AWS::SQS::Queue", "resourceOwnerAccount": ACCOUNT, "isPublic": True} for i in range(state["items"])]})
+    if action in ("DescribeSnapshots", "DescribeImages"):
+        mine = params.get("Owner.1") or params.get("OwnerId.1")
+        assert mine == "self", params
+        if action == "DescribeImages":
+            rows = "".join(f"<item><imageId>ami-{i:017x}</imageId><imageOwnerId>{ACCOUNT}</imageOwnerId><isPublic>true</isPublic></item>" for i in range(state["items"]))
+            return f"<DescribeImagesResponse><imagesSet>{rows}</imagesSet></DescribeImagesResponse>"
+        shared = 1 if params.get("RestorableBy.1") == "all" else state["items"]
+        rows = "".join(f"<item><snapshotId>snap-{i:017x}</snapshotId><ownerId>{ACCOUNT}</ownerId></item>" for i in range(shared))
+        return f"<DescribeSnapshotsResponse><snapshotSet>{rows}</snapshotSet></DescribeSnapshotsResponse>"
+    if action == "GetSnapshotBlockPublicAccessState":
+        return f"<{action}Response><state>unblocked</state></{action}Response>"
+    if action == "DescribeInstanceImageMetadata":
+        rows = "".join(f"<item><instanceId>i-{i:017x}</instanceId><instanceOwnerId>{ACCOUNT}</instanceOwnerId></item>" for i in range(state["items"]))
+        return f"<{action}Response><instanceImageMetadataSet>{rows}</instanceImageMetadataSet></{action}Response>"
     return None
 
 
@@ -99,10 +142,19 @@ def lb(i):
     return f"arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT}:loadbalancer/app/lb-{i}/{i:016x}"
 
 
-def rest(service, path):
+def rest(service, path, query):
     """The operation behind a REST path, and the names inside it."""
+    if service == "s3" and "configuration" in path:  # s3control signs as s3
+        return "GetPublicAccessBlock", []
     if service == "s3":
+        for name, action in {"publicAccessBlock": "GetPublicAccessBlock", "policyStatus": "GetBucketPolicyStatus", "acl": "GetBucketAcl"}.items():
+            if name in query:
+                return action, [path.strip("/")]
         return "ListBuckets", []
+    if service == "access-analyzer":
+        return "ListFindings" if "finding" in path else "ListAnalyzers", []
+    if service == "lambda" and path.rstrip("/").endswith("/urls"):
+        return "ListFunctionUrlConfigs", [path.split("/functions/")[1].split("/")[0]]
     if service == "eks":
         names = [unquote(p) for p in path.strip("/").split("/")][1:]
         return {0: "ListClusters", 1: "DescribeCluster", 2: "ListNodegroups", 3: "DescribeNodegroup"}[len(names)], names[::2]
@@ -113,9 +165,9 @@ def refusal(service, content):
     """The throttling error in each service's own protocol."""
     if service == "ec2":
         return 503, {}, "<Response><Errors><Error><Code>RequestLimitExceeded</Code><Message>Request limit exceeded.</Message></Error></Errors></Response>"
-    if service == "s3":
+    if service in ("s3", "s3control"):
         return 503, {}, "<Error><Code>SlowDown</Code><Message>Reduce your request rate.</Message></Error>"
-    if service == "eks":
+    if service in ("eks", "access-analyzer"):
         return 429, {"x-amzn-ErrorType": "ThrottlingException"}, '{"message":"Rate exceeded"}'
     if service == "lambda":
         return 429, {"x-amzn-ErrorType": "TooManyRequestsException"}, '{"message":"Rate exceeded","Reason":"CallerRateLimitExceeded"}'
@@ -133,7 +185,7 @@ class FakeAWS(BaseHTTPRequestHandler):
         state = self.server.state
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         content = self.headers.get("Content-Type") or ""
-        service = re.search(r"/([a-z0-9]+)/aws4_request", self.headers["Authorization"])[1]
+        service = re.search(r"/([a-z0-9-]+)/aws4_request", self.headers["Authorization"])[1]
         if "form" in content:
             params = {k: v[0] for k, v in parse_qs(raw).items()}
             action = params["Action"]
@@ -141,8 +193,10 @@ class FakeAWS(BaseHTTPRequestHandler):
             params, action = json.loads(raw) if raw else {}, target.split(".")[-1]
         else:
             url = urlsplit(self.path)
-            action, names = rest(service, url.path)
-            params = {"names": names, "query": parse_qs(url.query)}
+            query = parse_qs(url.query, keep_blank_values=True)
+            action, names = rest(service, url.path, query)
+            service = "s3control" if "configuration" in url.path else service
+            params = {"names": names, "query": query, "body": json.loads(raw) if raw.startswith("{") else {}}
         params["service"] = service
         with lock:
             state["calls"][action] = seen = state["calls"].get(action, 0) + 1
@@ -150,6 +204,8 @@ class FakeAWS(BaseHTTPRequestHandler):
             status, headers, body = refusal(service, content)
         else:
             status, headers, body = 200, {}, answer(state, action, params)
+        if isinstance(body, tuple):
+            status, body = body
         if body is None:
             status, body = 400, "no such action"
         self.send_response(status)
@@ -173,7 +229,13 @@ def run(home, real, args, items=5, throttle=lambda seen: False):
     server.state = {"items": items, "throttle": throttle, "calls": {}}
     threading.Thread(target=server.serve_forever, daemon=True).start()
     path = Path(tempfile.mkdtemp(dir=home))
-    (path / "aws").write_text(f'#!/bin/sh\nexec {shlex.quote(os.path.realpath(real))} "$@" --endpoint-url http://127.0.0.1:{server.server_port}\n')
+    # S3 Control puts the account ID in front of the host name, which does not
+    # resolve here. A proxy setting sends those calls to the same server.
+    (path / "aws").write_text(f"""#!/bin/sh
+host=127.0.0.1:{server.server_port}
+case " $* " in *" s3control "*) export HTTP_PROXY="http://$host"; host=fake.invalid ;; esac
+exec {shlex.quote(os.path.realpath(real))} "$@" --endpoint-url "http://$host"
+""")
     (path / "aws").chmod(0o755)
     env = {"HOME": str(home), "PATH": f"{path}:/usr/bin:/bin", "BORNAGE_CONFIG": str(home / "config.json")}
     out = subprocess.run([home / "bornage", *args, "--timeout", "2m"], env=env, capture_output=True, text=True)
@@ -220,15 +282,28 @@ def main():
             report, result, error, code, _ = run(home, real, ["trace", "-t", "lab", "sg-00000000000000000"], throttle=always)
             return code != 0 and report["partial"], f"exit {code}, error {error}, failed reads {len(result.get('sources') or [])} of {result.get('reads')}"
 
+        def exposed():
+            """The whole path, with S3 answering that nothing is configured."""
+            _, result, error, code, _ = run(home, real, ["exposed", "-t", "lab", "bucket", "snapshot", "image", "function", "db_snapshot", "db_cluster_snapshot", "resource_policy"], items=3)
+            kinds = {}
+            for r in result["records"]:
+                kinds[r["type"]] = kinds.get(r["type"], 0) + 1
+            why = result["records"][0]["why"]
+            want = {"bucket": 3, "snapshot": 1, "image": 3, "function": 3, "db_snapshot": 3, "db_cluster_snapshot": 3, "resource_policy": 3}
+            return code == 0 and kinds == want and why == "public through bucket policy and access list for everyone", f"exit {code}, error {error}, {kinds}, {result.get('sources')}"
+
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
                  for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
         cases += [(lists, (tuple(c.split()), items, want, cut)) for c, items, want, cut in (
             ("elbv2 describe-listeners", 5, 5, False), ("elbv2 describe-listeners", CALLS + 5, CALLS, True),
             ("ecs describe-clusters", CALLS + 5, CALLS + 5, False), ("ecs describe-services", 12, 144, False),
-            ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("s3api list-buckets", 5, 5, False))]
+            ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("s3api list-buckets", 5, 5, False),
+            ("s3api get-public-access-block", CALLS + 5, CALLS, True), ("s3api get-bucket-policy-status", 5, 5, False), ("s3api get-bucket-acl", 5, 5, False),
+            ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False))]
         cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog]
-        cases += [(once, ()), (third_page, ()), (trace, ())]
+        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ())]
+        cases = [c for c in cases if all(word in f"{c[0].__name__} {c[1]}" for word in sys.argv[1:])]
         failed = 0
         with ThreadPoolExecutor(max(2, os.cpu_count() // 3)) as pool:
             for (check, args), future in [(c, pool.submit(c[0], *c[1])) for c in cases]:

@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import jmespath
@@ -19,8 +20,10 @@ ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup)/([^/]+(?:/[^/]+)
 KINDS = {"Time": 5, "ELBName": 11, "ARNName": 12}  # catalog.Kind
 
 
-def run(*args):
+def run(*args, unset=False):
     p = subprocess.run(args, capture_output=True, text=True)
+    if unset and re.search(r"\((NoSuchPublicAccessBlockConfiguration|NoSuchBucketPolicy)\)", p.stderr):
+        return {}
     return json.loads(p.stdout) if p.stdout.startswith("{") else sys.exit(f"{args[0]} failed with exit code {p.returncode}")
 
 
@@ -41,18 +44,26 @@ def normal(field, value):
 
 
 def read(target, op):
-    """The raw items of an operation, one call at a time and without any cap."""
+    """The raw items of an operation with the arguments of their call, one call
+    at a time and without any cap."""
+    fill = lambda args: [a.replace("{region}", target["region"]).replace("{account}", target["account"]) for a in args or []]
     base = ["aws", "--profile", target["profile"], "--region", target["region"], "--output", "json", "--no-cli-pager", op["Service"]]
     calls = [[]]
     for step in op["Steps"] or []:
-        found = [(c, jmespath.search(step["Items"], run(*base, step["Command"], *c)) or []) for c in calls]
+        found = [(c, jmespath.search(step["Items"], run(*base, step["Command"], *c, *fill(step["Extra"]))) or []) for c in calls]
         size = step["Batch"] or 1
         calls = [[*c, step["Flag"], *ids[i:i + size]] for c, ids in found for i in range(0, len(ids), size)]
-    extra = [a.replace("{region}", target["region"]) for a in op["Extra"] or []]
     for call in calls:
-        raw = run(*base, op["Command"], *call, *extra)
+        call = [*call, *fill(op["Extra"])]
+        raw = run(*base, op["Command"], *call, unset=op["Unset"])
         for group in raw[op["Group"]] if op["Group"] else [raw]:
-            yield from jmespath.search(op["Items"], group) or []
+            for item in jmespath.search(op["Items"], group) or []:
+                yield item, call
+
+
+def expected(field, found):
+    item, call = found
+    return normal(field, call[call.index(field["Arg"]) + 1] if field["Arg"] else jmespath.search(field["Path"], item or {}))
 
 
 def main():
@@ -62,13 +73,14 @@ def main():
         target = next(t for t in json.load(f)["targets"] if t["name"] == name)
     catalog = json.loads(subprocess.check_output(["go", "run", "./scripts/catalogjson"]))
     budget = ["--limit", "1000", "--bytes", "4194304", "--timeout", "2m", "-o", "compact"]
-    failed = False
-    for op in catalog:
+
+    def compare(op):
+        failed = False
         command = [op["Service"], op["Command"]]
         items = list(read(target, op))
         fields = {f["Name"]: f for f in op["Fields"]}
         key = op["Fields"][0]
-        want = {normal(key, jmespath.search(key["Path"], i)): i for i in items}
+        want = {expected(key, i): i for i in items}
         reads = {"aws": run(BORNAGE, "aws", "-t", name, *command, "--fields", "*", *budget)}
         if op["Table"] and target.get("connection"):
             columns = ", ".join(f["Name"] for f in op["Fields"] if f["SQL"])
@@ -92,13 +104,19 @@ def main():
                 for field, value in record.items():
                     if value == "[withheld]":
                         withheld += 1
-                    elif value != normal(fields[field], jmespath.search(fields[field]["Path"], item)):
+                    elif value != expected(fields[field], item):
                         different.add(field)
             failed |= bool(different)
             line.append(f"{path} {result['observed']:5} {'ok' if not different else 'DIFFERS ' + ', '.join(sorted(different))}"
                         f"{'' if complete else ' truncated'}{f' {withheld} withheld' if withheld else ''}")
-        print("  ".join(line))
-    return failed
+        return failed, "  ".join(line)
+
+    failed = 0
+    with ThreadPoolExecutor(4) as pool:
+        for differs, line in pool.map(compare, catalog):
+            failed += differs
+            print(line, flush=True)
+    return bool(failed)
 
 
 if __name__ == "__main__":

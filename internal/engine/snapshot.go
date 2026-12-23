@@ -37,14 +37,21 @@ type snapshotRead struct {
 
 // readAll runs several operations against one attested target.
 func (e *Engine) readAll(ctx context.Context, t config.Target, ops []*catalog.Op, fields func(*catalog.Op) []*catalog.Field) ([][]report.Record, []report.Source) {
-	rows := make([][]report.Record, len(ops))
-	sources := make([]report.Source, len(ops))
-	shared := &lists{}
-	each(len(ops), e.Workers, func(i int) {
-		s := report.Source{Operation: ops[i].Name()}
+	reads, shared := make([]read, len(ops)), &lists{}
+	for i, op := range ops {
+		reads[i] = read{op: op, fields: fields(op), lists: shared}
+	}
+	return e.readEach(ctx, t, reads)
+}
+
+func (e *Engine) readEach(ctx context.Context, t config.Target, reads []read) ([][]report.Record, []report.Source) {
+	rows := make([][]report.Record, len(reads))
+	sources := make([]report.Source, len(reads))
+	each(len(reads), e.Workers, func(i int) {
+		s := report.Source{Operation: reads[i].op.Name()}
 		code := "deadline_or_cancelled"
 		if ctx.Err() == nil {
-			rows[i], s.Truncated, code = e.readAWS(ctx, t, read{op: ops[i], fields: fields(ops[i]), lists: shared})
+			rows[i], s.Truncated, code = e.readAWS(ctx, t, reads[i])
 		}
 		s.Observed, s.Error = len(rows[i]), problem(code)
 		sources[i] = s
@@ -57,7 +64,8 @@ func allFields(op *catalog.Op) []*catalog.Field {
 	return fields
 }
 
-// Snapshot reads the named operations, or the whole catalog, from one target.
+// Snapshot reads the named operations from one target, or the whole catalog
+// except what needs a call for each bucket, function or snapshot.
 // The snapshot is nil when the identity did not match.
 func (e *Engine) Snapshot(ctx context.Context, targets []config.Target, operations []string) (*Snapshot, report.Report, error) {
 	var ops []*catalog.Op
@@ -70,7 +78,9 @@ func (e *Engine) Snapshot(ctx context.Context, targets []config.Target, operatio
 	}
 	if len(ops) == 0 {
 		for i := range catalog.Ops {
-			ops = append(ops, &catalog.Ops[i])
+			if !catalog.Ops[i].OnRequest {
+				ops = append(ops, &catalog.Ops[i])
+			}
 		}
 	}
 	if len(targets) != 1 {
