@@ -35,3 +35,4 @@ show aws -g sandbox ec2 describe-instances --count-by instance_type
 show aws -t lab-east rds describe-db-instances --fields engine,publicly_accessible,storage_encrypted
 show query -t lab-east "select volume_id, size from aws_ebs_volume where state = 'available' limit 3"
 show trace -t lab-east sg-26709591c03e9cd19
+show unused -t lab-east

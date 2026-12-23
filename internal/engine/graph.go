@@ -1,0 +1,252 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/caiolombello/bornage/internal/catalog"
+	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/report"
+)
+
+type node struct{ kind, id string }
+
+type edge struct {
+	from, to node
+	via      string
+}
+
+// graph holds the resources of one target and the references between them.
+type graph struct {
+	rows    map[string][]report.Record // by node type
+	sources map[string]report.Source   // by node type
+	reads   []report.Source            // in catalog order
+	known   map[node]bool
+	out, in map[node][]edge
+}
+
+// graphExtra names fields that carry no reference but are needed to judge one.
+var graphExtra = map[string][]string{
+	"volume": {"name"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id"},
+	"security_group": {"group_name", "owner_id"}, "internet_gateway": {"name", "owner_id"},
+	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"},
+}
+
+// graphFields returns the key, every reference and the extra fields.
+func graphFields(op *catalog.Op) []*catalog.Field {
+	fields := []*catalog.Field{op.Key()}
+	for i := range op.Fields {
+		if f := &op.Fields[i]; f.Ref != "" || slices.Contains(graphExtra[op.Node], f.Name) {
+			fields = append(fields, f)
+		}
+	}
+	return fields
+}
+
+func refers(op *catalog.Op, to string) bool {
+	return slices.ContainsFunc(op.Fields, func(f catalog.Field) bool { return f.Ref != "" && (to == "" || f.Ref == to) })
+}
+
+// graphOps returns the operations that hold or receive a reference.
+func graphOps() []*catalog.Op {
+	var ops []*catalog.Op
+	for i := range catalog.Ops {
+		if op := &catalog.Ops[i]; refers(op, "") || catalog.Prefix(op.Node) != "" {
+			ops = append(ops, op)
+		}
+	}
+	return ops
+}
+
+// TraceOperations returns what trace and unused read, for policy generation.
+func TraceOperations() []*catalog.Op { return graphOps() }
+
+func (e *Engine) graph(ctx context.Context, t config.Target, ops []*catalog.Op) *graph {
+	g := &graph{rows: map[string][]report.Record{}, sources: map[string]report.Source{}, known: map[node]bool{},
+		out: map[node][]edge{}, in: map[node][]edge{}}
+	rows, sources := e.readAll(ctx, t, ops, graphFields)
+	g.reads = sources
+	for i, op := range ops {
+		g.rows[op.Node], g.sources[op.Node] = rows[i], sources[i]
+		for _, row := range rows[i] {
+			from := node{op.Node, row.Get(op.Key().Name).(string)}
+			g.known[from] = true
+			for j := range op.Fields {
+				if f := &op.Fields[j]; f.Ref != "" {
+					for _, id := range texts(row.Get(f.Name)) {
+						g.link(from, node{f.Ref, id}, f.Name)
+					}
+				}
+			}
+		}
+	}
+	if g.complete("route_table") {
+		g.linkMainRouteTables()
+	}
+	return g
+}
+
+// linkMainRouteTables adds the association AWS does not list: a subnet that
+// names no route table uses the main one of its VPC.
+func (g *graph) linkMainRouteTables() {
+	main := map[string]node{}
+	for _, row := range g.rows["route_table"] {
+		if vpc, ok := row.Get("vpc_id").(string); ok && row.Get("main") == true {
+			main[vpc] = node{"route_table", row.Get("route_table_id").(string)}
+		}
+	}
+	for _, row := range g.rows["subnet"] {
+		subnet := node{"subnet", row.Get("subnet_id").(string)}
+		vpc, _ := row.Get("vpc_id").(string)
+		table, ok := main[vpc]
+		if ok && !slices.ContainsFunc(g.in[subnet], func(ed edge) bool { return ed.from.kind == "route_table" }) {
+			g.link(table, subnet, "main")
+		}
+	}
+}
+
+func (g *graph) link(from, to node, via string) {
+	if from == to {
+		return
+	}
+	ed := edge{from, to, via}
+	g.out[from] = append(g.out[from], ed)
+	g.in[to] = append(g.in[to], ed)
+	g.known[to] = true
+}
+
+// complete tells whether an absence in this read means anything.
+func (g *graph) complete(kind string) bool {
+	s, read := g.sources[kind]
+	return read && s.Error == nil && !s.Truncated
+}
+
+func (g *graph) row(n node) report.Record {
+	for _, row := range g.rows[n.kind] {
+		if row[0].Value == n.id {
+			return row
+		}
+	}
+	return nil
+}
+
+func texts(v any) []string {
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []string:
+		return v
+	}
+	return nil
+}
+
+// perType is how many records of one type trace and unused list, unless the
+// caller asks for that type.
+const perType = 20
+
+// digest counts records by type and keeps the first few of each. An agent
+// that wants to know what a busy subnet holds needs the counts, not a hundred
+// instances that push everything else out of the report.
+func digest(res *report.Result, records []report.Record, types []string, keys ...string) {
+	if len(types) > 0 {
+		records = slices.DeleteFunc(records, func(r report.Record) bool {
+			kind, _ := r.Get("type").(string)
+			return !slices.Contains(types, kind)
+		})
+	}
+	res.Matched, res.Records = len(records), records
+	if len(records) <= perType {
+		return
+	}
+	label := func(r report.Record) string {
+		var parts []string
+		for _, k := range keys {
+			s, _ := r.Get(k).(string)
+			parts = append(parts, s)
+		}
+		return strings.Join(parts, "\x00")
+	}
+	seen := map[string]int{}
+	var kept []report.Record
+	for _, r := range records {
+		l := label(r)
+		if seen[l] == 0 {
+			group := report.Record{}
+			for _, k := range keys {
+				group = append(group, report.Cell{Name: k, Value: r.Get(k)})
+			}
+			res.ByType = append(res.ByType, append(group, report.Cell{Name: "count", Value: 0}))
+		}
+		if seen[l]++; len(types) > 0 || seen[l] <= perType {
+			kept = append(kept, r)
+		}
+	}
+	for _, group := range res.ByType {
+		group[len(group)-1].Value = seen[label(group)]
+	}
+	if len(kept) < len(records) {
+		res.Truncated = append(res.Truncated, "records")
+	}
+	res.Records = kept
+}
+
+// checkTypes validates type names against the ones a command can report.
+func checkTypes(types, valid []string) error {
+	for i, kind := range types {
+		if !slices.Contains(valid, kind) || slices.Contains(types[:i], kind) {
+			return &NameError{ErrType, "Types", valid}
+		}
+	}
+	return nil
+}
+
+// notable keeps the reads that failed or stopped early. Naming each complete
+// read would cost an agent more than the answer.
+func notable(sources []report.Source) []report.Source {
+	return slices.DeleteFunc(sources, func(s report.Source) bool { return s.Error == nil && !s.Truncated })
+}
+
+// walk is a breadth-first search, so each resource appears once per
+// direction at its shortest distance.
+func walk(start node, edges map[node][]edge, direction string, depth int) []report.Record {
+	seen := map[node]bool{start: true}
+	level := []node{start}
+	var records []report.Record
+	for d := 1; d <= depth && len(level) > 0; d++ {
+		type hop struct {
+			to, from node
+			via      string
+		}
+		var hops []hop
+		for _, n := range level {
+			for _, ed := range edges[n] {
+				to := ed.to
+				if direction == "referenced_by" {
+					to = ed.from
+				}
+				hops = append(hops, hop{to, n, ed.via})
+			}
+		}
+		slices.SortFunc(hops, func(a, b hop) int {
+			return cmp.Or(strings.Compare(a.to.kind, b.to.kind), strings.Compare(a.to.id, b.to.id),
+				strings.Compare(a.from.id, b.from.id), strings.Compare(a.via, b.via))
+		})
+		level = nil
+		for _, h := range hops {
+			if seen[h.to] {
+				continue
+			}
+			seen[h.to] = true
+			level = append(level, h.to)
+			records = append(records, step(direction, d, h.to, h.via, h.from))
+		}
+	}
+	return records
+}
+
+func step(direction string, depth int, to node, via string, from node) report.Record {
+	return report.Record{{Name: "direction", Value: direction}, {Name: "depth", Value: depth},
+		{Name: "type", Value: to.kind}, {Name: "id", Value: to.id}, {Name: "via", Value: via}, {Name: "from", Value: from.id}}
+}

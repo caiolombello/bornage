@@ -58,7 +58,7 @@ func parseSQL(input string) (read, int, bool) {
 				return r, 0, false
 			}
 			text, ok := p.literal()
-			if !ok || !r.addWhere(name, text) {
+			if !ok || !r.addWhere(name, "=", text) {
 				return r, 0, false
 			}
 			if !p.word("and") {
@@ -75,20 +75,6 @@ func parseSQL(input string) (read, int, bool) {
 		limit = n
 	}
 	return r, limit, p.done()
-}
-
-func (r *read) addWhere(name, text string) bool {
-	f := r.op.Field(name)
-	if f == nil || (r.sql && f.SQL == "") {
-		return false
-	}
-	v, ok := f.Parse(text)
-	if !ok {
-		return false
-	}
-	r.where = append(r.where, condition{f, v, text})
-	r.require(f)
-	return true
 }
 
 // require projects a field that filters or groups but was not requested.

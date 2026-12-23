@@ -57,7 +57,7 @@ func call(t *testing.T, cs *mcp.ClientSession, tool, args string) (string, bool)
 func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	cs := connect(t, "lab-east")
 	tools, err := cs.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 4 {
+	if err != nil || len(tools.Tools) != 5 {
 		t.Fatal(err, len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {
@@ -68,7 +68,7 @@ func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	}
 	// Without a Steampipe connection there is nothing for the SQL tool to do.
 	tools, err = connect(t, "expired").ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 3 {
+	if err != nil || len(tools.Tools) != 4 {
 		t.Fatal(err)
 	}
 }
@@ -83,6 +83,10 @@ func TestCalls(t *testing.T) {
 		{"bornage_inventory", `{"targets":["lab-east","denied"],"operation":"rds describe-db-instances"}`, `"access_denied"`},
 		{"bornage_query", `{"targets":["lab-east"],"sql":"select volume_id from aws_ebs_volume where encrypted = false limit 2"}`, `"may_be_cached"`},
 		{"bornage_trace", `{"target":"lab-east","id":"orders"}`, `"via":"security_group_ids"`},
+		{"bornage_trace", `{"target":"lab-east","id":"orders","types":["subnet"]}`, `"filter":["type=subnet"]`},
+		{"bornage_unused", `{"targets":["lab-east","denied"]}`, `"not_checked":["security_group"]`},
+		{"bornage_unused", `{"targets":["lab-east"],"types":["elastic_ip"]}`, `"name":"203.0.113.12"`},
+		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-volumes","where":["state!=in-use","size>100"],"count_by":"state"}`, `"count":6`},
 	} {
 		if got, failed := call(t, cs, tc.tool, tc.args); failed || !strings.Contains(got, tc.want) {
 			t.Errorf("%s %s: %v %s", tc.tool, tc.args, failed, got)
@@ -104,11 +108,22 @@ func TestCalls(t *testing.T) {
 		{"bornage_query", `{"targets":["lab-east"],"sql":"select * from aws_vpc; drop table x"}`},
 		{"bornage_trace", `{"target":"lab-east","id":"orders","depth":7}`},
 		{"bornage_trace", `{"target":"demo-west","id":"orders"}`},
+		{"bornage_trace", `{"target":"lab-east","id":"orders","types":["bucket"]}`},
+		{"bornage_unused", `{"targets":["demo-west"]}`},
+		{"bornage_unused", `{"targets":["lab-east"],"types":["subnet"]}`},
 		{"bornage_shell", `{}`},
 	} {
 		if got, failed := call(t, cs, tc[0], tc[1]); !failed {
 			t.Errorf("%s accepted %s: %s", tc[0], tc[1], got)
 		}
+	}
+}
+
+// An agent should not need a call to learn which target is which Region.
+func TestInstructionsNameTheTargets(t *testing.T) {
+	got := connect(t, "lab-east", "demo-west").InitializeResult().Instructions
+	if !strings.Contains(got, "lab-east is us-east-1, demo-west is us-west-2") || strings.Contains(got, "111111111111") {
+		t.Error(got)
 	}
 }
 

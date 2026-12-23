@@ -26,7 +26,9 @@ var (
 	ErrLimits    = errors.New("invalid execution limits: concurrency 1-8, timeout up to 5m")
 	ErrOperation = errors.New("operation denied, run: bornage ops")
 	ErrFields    = errors.New("unknown or repeated field")
-	ErrFilter    = errors.New("invalid filter, use field=value with a field and value the operation supports")
+	ErrFilter    = errors.New("invalid filter, write 'field=value' in quotes, with one of = != < > <= >=")
+	ErrOrder     = errors.New("< and > only work on numbers and dates")
+	ErrType      = errors.New("unknown or repeated type")
 	ErrSQL       = errors.New("unsupported SQL, only: SELECT columns FROM table [WHERE column = literal [AND ...]] [LIMIT n]")
 	ErrTable     = errors.New("target has no Steampipe connection configured")
 	ErrTrace     = errors.New("invalid trace request: one target, one resource ID, depth 1-6")
@@ -37,15 +39,18 @@ var (
 	ErrSnapshotScope  = errors.New("the snapshots cover different accounts or Regions")
 )
 
-// FieldError tells the caller which names would have worked. It carries
+// NameError tells the caller which names would have worked. It carries
 // catalog names only, never what the caller typed.
-type FieldError struct {
+type NameError struct {
 	Err   error
-	Names string
+	Label string
+	Names []string
 }
 
-func (e *FieldError) Error() string { return e.Err.Error() + ". Fields: " + e.Names }
-func (e *FieldError) Unwrap() error { return e.Err }
+func (e *NameError) Error() string {
+	return e.Err.Error() + ". " + e.Label + ": " + strings.Join(e.Names, ", ")
+}
+func (e *NameError) Unwrap() error { return e.Err }
 
 type Engine struct {
 	cfg     *config.Config
@@ -91,7 +96,7 @@ func each(n, workers int, fn func(int)) {
 type Inventory struct {
 	Operation string
 	Fields    []string
-	Where     []string // field=value
+	Where     []string // field, operator, value
 	CountBy   string
 }
 
@@ -102,23 +107,20 @@ func (e *Engine) Inventory(ctx context.Context, targets []config.Target, in Inve
 		return report.Report{}, ErrOperation
 	}
 	var ok bool
+	unknown := &NameError{ErrFields, "Fields", names(r.op, func(*catalog.Field) bool { return true })}
 	if r.fields, ok = r.op.Select(in.Fields, false); !ok {
-		return report.Report{}, &FieldError{ErrFields, r.op.FieldNames(false)}
+		return report.Report{}, unknown
 	}
 	r.show = r.fields
 	for _, w := range in.Where {
-		name, value, found := strings.Cut(w, "=")
-		if !found || !r.addWhere(name, value) {
-			if values := r.op.Field(name); values != nil && len(values.Enum) > 0 {
-				return report.Report{}, &FieldError{ErrFilter, name + "=" + strings.Join(values.Enum, "|")}
-			}
-			return report.Report{}, &FieldError{ErrFilter, r.op.FieldNames(false)}
+		if err := r.filter(w); err != nil {
+			return report.Report{}, err
 		}
 	}
 	if in.CountBy != "" {
 		r.count = r.op.Field(in.CountBy)
 		if r.count == nil || r.count == r.op.Key() || len(in.Fields) > 0 {
-			return report.Report{}, &FieldError{ErrFields, r.op.FieldNames(false)}
+			return report.Report{}, unknown
 		}
 		r.require(r.count)
 	}
@@ -151,7 +153,7 @@ func (e *Engine) fan(ctx context.Context, name, freshness string, targets []conf
 	defer cancel()
 	rep := report.Report{Operation: name, Freshness: freshness, Results: make([]report.Result, len(targets))}
 	for _, c := range r.where {
-		rep.Filter = append(rep.Filter, c.field.Name+"="+c.text)
+		rep.Filter = append(rep.Filter, c.field.Name+c.op+c.text)
 	}
 	if r.count != nil {
 		rep.CountBy = r.count.Name

@@ -18,12 +18,6 @@ import (
 // sourceLimit caps items per read. One more would signal truncation.
 const sourceLimit = 10000
 
-type condition struct {
-	field *catalog.Field
-	value any
-	text  string
-}
-
 type read struct {
 	op     *catalog.Op
 	fields []*catalog.Field // projected, including filter-only fields
@@ -205,20 +199,4 @@ func steampipeRows(data []byte) ([]map[string]any, bool) {
 		return wrapped.Rows, true
 	}
 	return nil, false
-}
-
-func (r read) match(rec report.Record) bool {
-	for _, c := range r.where {
-		switch v := rec.Get(c.field.Name).(type) {
-		case []string:
-			if s, ok := c.value.(string); !ok || !slices.Contains(v, s) {
-				return false
-			}
-		default:
-			if v != c.value {
-				return false
-			}
-		}
-	}
-	return true
 }

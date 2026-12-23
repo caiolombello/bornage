@@ -48,7 +48,7 @@ var (
 // Cobra diagnostics that quote user input, collapses into errUsage.
 var printable = []error{
 	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
-	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
+	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
 	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
 }
@@ -95,9 +95,13 @@ func run(ctx context.Context, args []string, a *app, stderr io.Writer) int {
 				message = known
 			}
 		}
-		var field *engine.FieldError
-		if errors.As(err, &field) {
-			message = field
+		// These two add names from the catalog or the config, never user input.
+		var name *engine.NameError
+		var scope *config.ScopeError
+		if errors.As(err, &name) {
+			message = name
+		} else if errors.As(err, &scope) {
+			message = scope
 		}
 		fmt.Fprintln(stderr, "bornage:", message)
 		return 2
@@ -209,7 +213,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -232,9 +236,16 @@ func (a *app) awsCmd() *cobra.Command {
 		Long: `Run one catalog operation through the AWS CLI.
 
 The identity behind each target is confirmed before anything is read.
-Run "bornage ops" for the operations and "bornage ops SERVICE OPERATION" for fields.`,
+Run "bornage ops" for the operations and "bornage ops SERVICE OPERATION" for fields.
+
+Write each filter in single quotes, or the shell takes ! < and > for itself:
+  'field=value'  equal, or a list that contains the value
+  'field!=value' the opposite, which includes rows without a value
+  'field='       no value, and 'field!=' any value
+  'field<value'  also > <= and >=, for numbers and dates such as 2027-01-31`,
 		Example: `  bornage aws -t lab-east ec2 describe-instances --where instance_state=running
   bornage aws -g sandbox ec2 describe-instances --count-by instance_type
+  bornage aws -t lab-east acm list-certificates --where 'not_after<2027-01-31'
   bornage aws -t lab-east rds describe-db-instances --fields engine,publicly_accessible`,
 		Args: cobra.ExactArgs(2),
 		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) (out []string, _ cobra.ShellCompDirective) {
@@ -259,7 +270,7 @@ Run "bornage ops" for the operations and "bornage ops SERVICE OPERATION" for fie
 	}
 	f := cmd.Flags()
 	f.StringSliceVar(&in.Fields, "fields", nil, `fields to return, comma separated, "*" for all`)
-	f.StringArrayVarP(&in.Where, "where", "w", nil, "keep rows where field=value, repeatable, all must match")
+	f.StringArrayVarP(&in.Where, "where", "w", nil, "filter such as 'state!=in-use', repeatable, all must match")
 	f.StringVar(&in.CountBy, "count-by", "", "return counts grouped by this field instead of rows")
 	return a.scopeFlags(cmd)
 }
@@ -287,7 +298,7 @@ and Region. Tables and columns come from "bornage ops".`,
 }
 
 func (a *app) traceCmd() *cobra.Command {
-	depth := 3
+	in := engine.Trace{}
 	cmd := &cobra.Command{
 		Use:   "trace ID",
 		Short: "Show what a resource references and what references it",
@@ -295,20 +306,61 @@ func (a *app) traceCmd() *cobra.Command {
 
 Reads the network, compute and database inventory of one target and follows
 IDs in both directions. Each edge names the field that proves it. An absent
-edge is not proof of no dependency: only catalog fields are followed.`,
+edge is not proof of no dependency: only catalog fields are followed.
+
+"to_internet" comes first: subnet, route table, gateway and public address of
+each IPv4 default route. It shows the route, not whether traffic is allowed.
+At most 20 records per type are listed. Use --type to list all of one type.`,
 		Example: `  bornage trace -t lab-east sg-0123456789abcdef0
-  bornage trace -t lab-east db_instance/orders --depth 1`,
+  bornage trace -t lab-east db_instance/orders --depth 1
+  bornage trace -t lab-east sg-0123456789abcdef0 --type instance`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, targets, err := a.scoped()
 			if err != nil {
 				return err
 			}
-			return a.emit(e.Trace(cmd.Context(), targets, args[0], depth))
+			in.ID = args[0]
+			return a.emit(e.Trace(cmd.Context(), targets, in))
 		},
 	}
-	cmd.Flags().IntVar(&depth, "depth", 3, "hops to follow, 1-6")
+	cmd.Flags().IntVar(&in.Depth, "depth", 3, "hops to follow, 1-6")
+	cmd.Flags().StringSliceVar(&in.Types, "type", nil, "list only this resource type, and all of it, repeatable")
+	_ = cmd.RegisterFlagCompletionFunc("type", cobra.FixedCompletions(engine.TraceTypes(), cobra.ShellCompDirectiveNoFileComp))
 	return a.scopeFlags(cmd)
+}
+
+func (a *app) unusedCmd() *cobra.Command {
+	return a.scopeFlags(&cobra.Command{
+		Use:   "unused [TYPE]...",
+		Short: "List resources that nothing in the inventory uses",
+		Long: `List resources that nothing in the inventory uses.
+
+  volume, elastic_ip   not attached or associated
+  nat_gateway          no route table uses it
+  load_balancer        no target group. It may still redirect or answer itself
+  target_group         no load balancer or Auto Scaling group
+  network_interface    not attached
+  internet_gateway     not attached to a VPC
+  security_group       no resource or other group refers to it. Default groups
+                       are left out, because AWS does not let you delete them
+
+It does not see launch templates, other accounts or other Regions, so check
+before you delete. A type is listed under "not_checked" when a read it depends
+on failed or stopped early. At most 20 records per type are listed. Name a
+type to list all of it.`,
+		Example: `  bornage unused -t lab-east
+  bornage unused -g sandbox volume elastic_ip`,
+		ValidArgs: engine.UnusedTypes(),
+		Args:      cobra.ArbitraryArgs, // the engine names the valid types
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Unused(cmd.Context(), targets, args))
+		},
+	})
 }
 
 func (a *app) snapshotCmd() *cobra.Command {
@@ -501,7 +553,7 @@ func (a *app) policyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, or for trace. With targets selected it is limited to their Regions.
+operations, or for trace and unused. With targets selected it is limited to their Regions.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
@@ -547,7 +599,7 @@ Nothing is sent to AWS.`,
 	}
 	f := cmd.Flags()
 	f.StringArrayVar(&operations, "operation", nil, "operation to allow, repeatable")
-	f.BoolVar(&trace, "trace", false, "allow what trace reads")
+	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
 	return cmd

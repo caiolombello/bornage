@@ -122,6 +122,12 @@ func TestFiltersAndCounts(t *testing.T) {
 		{Operation: "ec2 describe-instances", CountBy: "instance_id"}:                         ErrFields,
 		{Operation: "ec2 describe-instances", CountBy: "name", Fields: []string{"name"}}:      ErrFields,
 		{Operation: "ec2 describe-instances", Where: []string{"instance_state"}}:              ErrFilter,
+		{Operation: "ec2 describe-instances", Where: []string{"instance_state==running"}}:     ErrFilter,
+		{Operation: "ec2 describe-instances", Where: []string{"instance_state<running"}}:      ErrOrder,
+		{Operation: "ec2 describe-instances", Where: []string{"security_group_ids>sg-1"}}:     ErrOrder,
+		{Operation: "ec2 describe-instances", Where: []string{"launch_time<"}}:                ErrFilter,
+		{Operation: "ec2 describe-instances", Where: []string{"launch_time<yesterday"}}:       ErrFilter,
+		{Operation: "ec2 describe-instances", Where: []string{"launch_time<9999-12-31"}}:      ErrFilter,
 		{Operation: "ec2 describe-instances", Where: []string{"instance_state=runing"}}:       ErrFilter,
 		{Operation: "ec2 describe-instances", Where: []string{"instance_id=x'||'"}}:           ErrFilter,
 		{Operation: "ec2 describe-security-groups", Where: []string{"world_open_rules=lots"}}: ErrFilter,
@@ -173,7 +179,7 @@ func TestIdentityIsCheckedBeforeReading(t *testing.T) {
 				return e.Inventory(t.Context(), pick(t, e, "lab-east"), Inventory{Operation: "ec2 describe-vpcs"})
 			},
 			func() (report.Report, error) {
-				return e.Trace(t.Context(), pick(t, e, "lab-east"), "vpc-00000000", 1)
+				return e.Trace(t.Context(), pick(t, e, "lab-east"), Trace{ID: "vpc-00000000", Depth: 1})
 			},
 		} {
 			rep, err := call()
@@ -315,7 +321,7 @@ func TestTrace(t *testing.T) {
 	lab := fixture.Accounts["lab"]
 	run := func(target, id string, depth int) report.Result {
 		t.Helper()
-		rep, err := e.Trace(t.Context(), pick(t, e, target), id, depth)
+		rep, err := e.Trace(t.Context(), pick(t, e, target), Trace{ID: id, Depth: depth})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -353,6 +359,11 @@ func TestTrace(t *testing.T) {
 	if got := run("lab-east", "ledger-1", 1); !has(got, "referenced_by", "db_cluster", "ledger") {
 		t.Fatal(got.Records)
 	}
+	// A subnet without its own route table uses the main one of its VPC.
+	if got := run("lab-east", fixture.ID(lab, "subnet-", "data-a"), 1); !has(got, "referenced_by", "route_table", fixture.ID(lab, "rtb-", "main")) ||
+		slices.ContainsFunc(got.Records, func(r report.Record) bool { return r.Get("direction") == "to_internet" }) {
+		t.Fatal(got.Records)
+	}
 	if got := run("lab-east", "sg-00000000", 3); code(got) != "not_found" {
 		t.Fatal(code(got))
 	}
@@ -361,11 +372,11 @@ func TestTrace(t *testing.T) {
 		t.Fatal(code(got))
 	}
 	for _, bad := range []string{"", "a b", "../x", "--debug", "x;y"} {
-		if _, err := e.Trace(t.Context(), pick(t, e, "lab-east"), bad, 3); err != ErrTrace {
+		if _, err := e.Trace(t.Context(), pick(t, e, "lab-east"), Trace{ID: bad, Depth: 3}); err != ErrTrace {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	if _, err := e.Trace(t.Context(), pick(t, e, "lab-east", "demo-west"), "orders", 3); err != ErrTrace {
+	if _, err := e.Trace(t.Context(), pick(t, e, "lab-east", "demo-west"), Trace{ID: "orders", Depth: 3}); err != ErrTrace {
 		t.Error("two targets accepted")
 	}
 }
@@ -500,7 +511,7 @@ func TestAudit(t *testing.T) {
 	if _, err := e.Inventory(t.Context(), pick(t, e, "lab-east", "expired"), Inventory{Operation: "ec2 describe-vpcs", Where: []string{"name=main"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Trace(t.Context(), pick(t, e, "lab-east"), "orders", 1); err != nil {
+	if _, err := e.Trace(t.Context(), pick(t, e, "lab-east"), Trace{ID: "orders", Depth: 1}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)

@@ -1,23 +1,34 @@
 ---
 name: bornage
-description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, or what depends on one, across accounts the operator has configured. Read-only. Not for changing AWS or for reading logs, metrics or data.
+description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, or what is unused, across accounts the operator has configured. Read-only. Not for changing AWS or for reading logs, metrics or data.
 ---
 
 # bornage
 
-Read-only AWS inventory for targets the operator configured. Each answer states its scope and what it left out.
+Read-only AWS inventory for targets the operator configured. A target is one account and one Region. What no target covers cannot be read, so say that instead of trying flags.
 
-## Workflow
+If you know the target, start with the question. Do not list targets or operations first: a wrong name returns the valid ones. If you do not know it, run `bornage target list`.
 
-1. Use the targets the user named. `bornage target list` shows them, if you were not told. A target is one account and one Region. What no target covers cannot be read, so say that instead of trying flags.
-2. Ask the smallest question that answers the user:
-   - How many: `bornage aws -t TARGET ec2 describe-instances --count-by instance_state`
-   - Which: add `--where field=value` and `--fields a,b`, or `--fields "*"` for every field
-   - What uses it: `bornage trace -t TARGET sg-0123456789abcdef0`. Add `--depth 1` for direct users only
-   - What changed: `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET`
-3. Read the envelope before the records.
+## Ask
 
-Without `--fields` you get a short default set, so a missing field does not mean missing data. An unknown field returns the list of valid ones.
+| Question | Command |
+| --- | --- |
+| How many | `bornage aws -t TARGET ec2 describe-instances --count-by instance_state` |
+| Which | `bornage aws -t TARGET ec2 describe-volumes --where 'state!=in-use' --fields size,create_time` |
+| What uses it, how it reaches the internet | `bornage trace -t TARGET sg-0123456789abcdef0`. `--depth 1` for direct users, `--type instance` for all of one type |
+| What is unused | `bornage unused -t TARGET`, or `bornage unused -t TARGET volume elastic_ip` |
+| What changed | `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET` |
+
+Repeat `-t` to read several targets in one command.
+
+Filters, always in single quotes, repeat `--where` to combine:
+
+- `'subnet_ids=subnet-0123456789abcdef0'` equal, or a list that contains the value
+- `'state!=in-use'` the opposite
+- `'instance_id='` not set, `'instance_id!='` set
+- `'not_after<2027-01-31'`, `'size>=100'` for dates and numbers
+
+Records hold the key and a short default set. Name what you need in `--fields a,b`. `"*"` returns every field and costs more. An unknown field returns the valid ones.
 
 ## Operations
 
@@ -29,18 +40,16 @@ Without `--fields` you get a short default set, so a missing field does not mean
 - `lambda` list-functions
 - `cloudwatch` describe-alarms
 
-`bornage ops SERVICE OPERATION` lists fields and accepted filter values.
-
-## Reading a report
+## Read the report
 
 - `partial: true` means something failed or was cut. Say so in your answer.
 - `truncated: ["source"]` means the read stopped at 10,000 items. Counts are lower bounds.
-- `truncated: ["records"]` or `["bytes"]` means more matched. Compare `matched` with `returned`, then narrow the filter.
+- `truncated: ["records"]` or `["bytes"]` means more matched than is listed. `matched` and `by_type` are still complete. Narrow the filter or name a type.
 - `error.code` applies to one scope. Other results are still valid.
-- `not_found` covers only what `trace` reads. `search_incomplete` means the resource may exist.
-- An edge missing from `trace` does not prove that nothing depends on the resource.
+- `not_found` covers only what `trace` reads. `search_incomplete` means the resource may exist. A missing edge does not prove that nothing depends on the resource.
+- `to_internet` shows a default route, not whether traffic is allowed.
+- `unused` cannot see launch templates or other accounts. `not_checked` lists types it could not judge.
 - `[withheld]` replaces a name with characters outside a safe alphabet. The resource exists.
-- `freshness: may_be_cached` means the data came through Steampipe.
 
 ## Boundaries
 
