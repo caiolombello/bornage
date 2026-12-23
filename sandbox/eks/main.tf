@@ -208,8 +208,9 @@ resource "aws_eks_cluster" "this" {
 }
 
 # One node that nobody manages for us. A managed node group makes an instance
-# profile of its own, which organizations that approve profiles refuse. This
-# one is managed by Systems Manager, and its name says so.
+# profile of its own, and an organization can allow only approved ones. This
+# one is managed by Systems Manager, and its name says so. Whether a managed
+# node group works in such an organization was not tried.
 
 resource "aws_iam_instance_profile" "node" {
   name = "${local.name}-node-SSM"
@@ -284,9 +285,6 @@ resource "aws_eks_addon" "coredns" {
   addon_version        = var.coredns_version
   configuration_values = jsonencode({ replicaCount = 1 })
   depends_on           = [aws_instance.node]
-  timeouts {
-    create = "6m"
-  }
 }
 
 # Roles for pods, without any permission: one through EKS Pod Identity, one
@@ -328,7 +326,7 @@ resource "aws_iam_role_policy" "reader" {
   policy   = file(each.value)
 }
 
-resource "aws_iam_role_policy_attachment" "reader" { # what `vulnerable --scan` needs for ECR
+resource "aws_iam_role_policy_attachment" "reader" { # for `vulnerable --scan`, not part of `bornage policy`
   role       = aws_iam_role.reader["optional"].name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
 }

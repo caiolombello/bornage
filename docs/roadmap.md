@@ -29,12 +29,12 @@ The kinds were compared field by field with a real Kubernetes API server in a lo
 
 Version 0.9.0 added three AWS operations, one kind, and lookups in ECR and EKS. The reports of a real Trivy Operator 0.37.0 in the kind cluster were compared field by field, and the counts of `vulnerable` with a separate calculation from the raw reports. `--scan` ran there with Trivy 0.77.0, and once with 0.72.0, against public registries, and against a private one on the same machine with the sign-ins of Docker and Podman.
 
-A [temporary EKS cluster](../sandbox/eks/main.tf) with one node followed the same day. bornage signed in with roles that held only what `bornage policy`, with and without `--optional`, and `bornage policy --kubernetes` print:
+A [temporary EKS cluster](../sandbox/eks/main.tf) with one node followed the same day. bornage signed in with two roles that held what `bornage policy` prints, with and without `--optional`, and in the cluster what `bornage policy --kubernetes` prints. For `--scan` the second one also got AmazonEC2ContainerRegistryPullOnly.
 
 - All forty-eight AWS operations matched the raw answers, in one Region. Without `--optional` the three optional ones were denied, and `trace` said which.
 - `trace` was compared with a separate calculation from raw `kubectl` and AWS CLI answers: for each of the seven workloads, and back from the load balancer, the instance and two roles. That covers the classic load balancer, the endpoints, the node, EKS Pod Identity and the annotation for IRSA. A wrong `eks_cluster` left the roles of EKS Pod Identity out and said why.
 - `exposed` listed the open service, its workload and the node behind the load balancer. The account blocks internet gateways for every VPC, so nothing could really get in: `exposed` does not see that block.
-- `outdated` listed the one add-on that was installed behind the default. All seven insights passed, so one that warns has only been tested with synthetic data.
+- `outdated` listed the one add-on that was installed behind the default, and the problem that EKS reported about it while it had no replica. All seven insights passed, so one that warns has only been tested with synthetic data.
 - `--scan` examined the images of the EKS add-ons, which showed that it could not sign in to their registry before. Three images without any package stayed `not_verified`.
 
 The account has no image in ECR of its own. So Amazon Inspector, basic scanning and images for several platforms in ECR have only been tested with synthetic data and with the real AWS CLI against the fake AWS. The load balancers that the AWS Load Balancer Controller makes, Gateways in front of AWS, managed node groups and Fargate have not been checked in a real cluster.
