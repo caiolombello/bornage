@@ -18,3 +18,5 @@ __pycache__/
 *.tfvars
 *.tfplan
 /sandbox/policy.json
+/sandbox/exposed/policy.json
+/sandbox/exposed/function.zip

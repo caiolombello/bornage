@@ -18,8 +18,13 @@ PLUGIN = "v1.38.2"
 SOURCE = f"https://raw.githubusercontent.com/turbot/steampipe-plugin-aws/{PLUGIN}/aws/table_%s.go"
 COMMON = {"account_id", "region"}
 MODELS = {"s3api": "s3"}  # AWS CLI service names that are not the model name
-ACTIONS = {"ListBuckets": "ListAllMyBuckets"}  # IAM actions not named after the operation
-WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "DestinationCidrBlock": "0.0.0.0/0"}
+ACTIONS = {"s3 ListBuckets": "ListAllMyBuckets", "s3 GetPublicAccessBlock": "GetBucketPublicAccessBlock",
+           "s3control GetPublicAccessBlock": "GetAccountPublicAccessBlock"}  # IAM actions not named after the operation
+WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "CidrIpv6": "::/0", "DestinationCidrBlock": "0.0.0.0/0", "Description": "ELB net/x/1",
+         "ImageOwnerAlias": "amazon", "AttributeName": "restore"}
+# Members that hold more than one kind of value. The fields only need to match one.
+VARIANTS = [{"GatewayId": "igw-x", "URI": "http://acs.amazonaws.com/groups/global/AllUsers"},
+            {"GatewayId": "vpce-x", "URI": "http://acs.amazonaws.com/groups/global/AuthenticatedUsers"}]
 
 
 def sample(shape, name="", depth=0):
@@ -59,14 +64,18 @@ def check_steps(op, model, paginators):
         if operation is None:
             yield f"no such step {step['Command']}"
             continue
-        if step["Action"].split(":")[1] != operation.name:
+        if step["Action"].split(":")[1] != ACTIONS.get(f"{model.service_name} {operation.name}", operation.name):
             yield f"IAM action {step['Action']} does not match {operation.name}"
         pages = paginators.get(operation.name)
         if not pages or pages["result_key"] != step["Items"].split("[")[0] or step["NativePageSize"] != (pages["limit_key"] == "PageSize"):
             yield f"{step['Command']} is not paged the way the catalog says"
         elif not step["NativePageSize"] and (operation.input_shape.members[pages["limit_key"]].metadata.get("max") or 100) < 100:
             yield f"{step['Command']}: page size is above the API maximum"
-        if not isinstance((jmespath.search(step["Items"], sample(operation.output_shape)) or [None])[0], str):
+        missing = {a for a in step["Extra"] or [] if a.startswith("--")} - set(flags(operation))
+        if missing:
+            yield f"{step['Command']} does not take {missing}"
+        items = re.sub(r"\[\?[^]]*\]", "[]", step["Items"])  # a sample does not pass a filter
+        if not isinstance((jmespath.search(items, sample(operation.output_shape)) or [None])[0], str):
             yield f"{step['Command']} does not list strings"
         for later in calls[i + 1:]:
             shape = flags(find(model, later["Command"])).get(step["Flag"])
@@ -86,7 +95,7 @@ def main():
         if operation is None:
             errors.append(f"{label}: no such operation")
             continue
-        if op["Action"].split(":")[1] != ACTIONS.get(operation.name, operation.name):
+        if op["Action"].split(":")[1] != ACTIONS.get(f"{model.service_name} {operation.name}", operation.name):
             errors.append(f"{label}: IAM action {op['Action']} does not match {operation.name}")
         paginators = loader.load_service_model(model.service_name, "paginators-1")["pagination"]
         pages = paginators.get(operation.name)
@@ -95,6 +104,9 @@ def main():
         required = {"--" + xform_name(n, "-") for n in operation.input_shape.required_members}
         if required - {s["Flag"] for s in op["Steps"]} - set(op["Extra"] or []):
             errors.append(f"{label}: a required argument is missing")
+        used = {a for a in [*(op["Extra"] or []), *(op["Public"] or []), *(f["Arg"] for f in op["Fields"])] if a.startswith("--")}
+        if used - set(flags(operation)):
+            errors.append(f"{label}: no such argument {used - set(flags(operation))}")
         result = pages and pages["result_key"]
         if op["Unpaged"] != (pages is None):
             errors.append(f"{label}: Unpaged does not match the API")
@@ -108,16 +120,20 @@ def main():
         if op["NativePageSize"] != bool(pages and pages.get("limit_key") == "PageSize"):
             errors.append(f"{label}: NativePageSize does not match the API, the AWS CLI would refuse the read")
         row = {}
-        for WORLD["GatewayId"] in ("igw-x", "vpce-x"):  # routes hold several kinds of ID in one member
+        for variant in VARIANTS:
+            WORLD.update(variant)
             rows = jmespath.search(op["Projection"], sample(operation.output_shape))["rows"]
             for k, v in (rows[0]["_items"][0] if op["Group"] else rows[0]).items():
                 row[k] = v if row.get(k) in (None, []) else row[k]
         if op["Owner"] and not rows[0]["_owner"]:
             errors.append(f"{label}: owner path is empty")
-        top = operation.output_shape.members[(op["Group"] or op["Items"]).strip("[]")]
+        name = (op["Group"] or op["Items"]).strip("[]")
+        top = operation.output_shape if name == "@" else operation.output_shape.members[name]
         top = top if op["Items"].startswith("[") else top.member  # one item, not a list
         item = top.members[op["Items"]].member if op["Group"] else top
         for field in op["Fields"]:
+            if field["Arg"]:
+                continue
             value = row[field["Name"]]
             if value in (None, []) or ((field["List"] and not field["Comma"]) != isinstance(value, list)):
                 errors.append(f"{label}: {field['Name']} is empty or has the wrong shape")

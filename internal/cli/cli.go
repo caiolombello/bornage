@@ -213,7 +213,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -364,6 +364,47 @@ type to list all of it.`,
 	})
 }
 
+func (a *app) exposedCmd() *cobra.Command {
+	return a.scopeFlags(&cobra.Command{
+		Use:   "exposed [TYPE]...",
+		Short: "List what is open to the internet or to every AWS account",
+		Long: `List what is open to the internet or to every AWS account.
+
+  bucket               public policy or access list that S3 does not block
+  snapshot, image      shared with every AWS account
+  db_snapshot, db_cluster_snapshot
+                       the same, for manual RDS snapshots
+  db_instance          publicly accessible, with a route from the internet and
+                       its port open
+  instance, network_interface
+                       public address, route and open security group
+  load_balancer        internet-facing, with a listener its groups let in
+  function             function URL with auth type NONE
+  eks_cluster          API endpoint that accepts every address
+  resource_policy      public access found by IAM Access Analyzer, for queues,
+                       topics, keys, secrets, repositories and more
+  security_group       open to every address, but no public address was found
+                       behind it
+
+It describes configuration. It sends nothing to the resources, and it does not
+check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
+A type is listed under "not_checked" when bornage could not see all of it, so
+no records does not mean safe. At most 20 records per type are listed. Name a
+type to list all of it.`,
+		Example: `  bornage exposed -t lab-east
+  bornage exposed -g sandbox bucket snapshot`,
+		ValidArgs: engine.ExposedTypes(),
+		Args:      cobra.ArbitraryArgs, // the engine names the valid types
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Exposed(cmd.Context(), targets, args))
+		},
+	})
+}
+
 func (a *app) snapshotCmd() *cobra.Command {
 	var operations []string
 	cmd := &cobra.Command{
@@ -371,7 +412,9 @@ func (a *app) snapshotCmd() *cobra.Command {
 		Short: "Save the inventory of one target to a file, for a later diff",
 		Long: `Save the inventory of one target to a file, for a later diff.
 
-Reads every catalog operation with every field, or the ones you name. The file
+Reads the catalog with every field, or the operations you name. What needs a
+call for each bucket, function or database snapshot is only read when named,
+for example --operation "s3api get-bucket-policy-status". The file
 is created for your user only and never overwritten. bornage keeps no copy and
 does not encrypt it. FILE "-" writes to standard output, so you can pipe the
 snapshot into an encryption tool.`,
@@ -418,7 +461,7 @@ snapshot into an encryption tool.`,
 			return err
 		},
 	}
-	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all")
+	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all but the ones with a call per bucket, function or snapshot")
 	return a.scopeFlags(cmd)
 }
 
@@ -550,11 +593,11 @@ the AWS CLI for the selected targets and confirms account and role.`,
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace := false
+	trace, exposed := false, false
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, or for trace and unused. With targets selected it is limited to their Regions.
+operations, for trace and unused, or for exposed. With targets selected it is limited to their Regions.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
@@ -571,6 +614,9 @@ Nothing is sent to AWS.`,
 			}
 			if trace {
 				ops = append(ops, engine.TraceOperations()...)
+			}
+			if exposed {
+				ops = append(ops, engine.ExposedOperations()...)
 			}
 			if len(ops) == 0 {
 				for i := range catalog.Ops {
@@ -601,6 +647,7 @@ Nothing is sent to AWS.`,
 	f := cmd.Flags()
 	f.StringArrayVar(&operations, "operation", nil, "operation to allow, repeatable")
 	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
+	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
 	return cmd

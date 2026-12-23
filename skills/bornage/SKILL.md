@@ -1,6 +1,6 @@
 ---
 name: bornage
-description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, or what is unused, across accounts the operator has configured. Read-only. Not for changing AWS or for reading logs, metrics or data.
+description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, what is unused, or what is public or open to the internet, across accounts the operator has configured. Read-only. Not for changing AWS or for reading logs, metrics or data.
 ---
 
 # bornage
@@ -13,6 +13,8 @@ If you were given a target, read only that one and start with the question. Othe
 - Which: `bornage aws -t TARGET ec2 describe-volumes --where 'state!=in-use' --fields size,create_time`
 - What uses it, and how it reaches the internet: `bornage trace -t TARGET sg-0123456789abcdef0`. Add `--depth 1` for direct users, `--type instance` for all of one type
 - What is unused: `bornage unused -t TARGET`, or name types: `bornage unused -t TARGET volume elastic_ip`
+- What is public or open to the internet: `bornage exposed -t TARGET`, or name types: `bornage exposed -t TARGET bucket security_group`
+- Weak settings: `bornage aws -t TARGET ec2 describe-instances --where 'imds_v1=true'`, `ec2 describe-volumes --where 'encrypted=false'`, and for images from a publisher AWS does not name `ec2 describe-instance-image-metadata --where 'image_public=true' --where 'image_owner_alias='`
 - What changed: `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET`
 
 Put each `--where` in single quotes: `'subnet_ids=ID'` equal, or a list that contains it. `'state!=in-use'` the opposite. `'instance_id='` not set. `'not_after<2027-01-31'`, `'size>=100'` for dates and numbers.
@@ -21,15 +23,17 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 
 ## Operations
 
-- `ec2` describe-instances, describe-volumes, describe-security-groups, describe-network-interfaces, describe-subnets, describe-vpcs, describe-route-tables, describe-internet-gateways, describe-nat-gateways, describe-addresses, describe-vpc-endpoints
+- `ec2` describe-instances, describe-volumes, describe-security-groups, describe-network-interfaces, describe-subnets, describe-vpcs, describe-route-tables, describe-internet-gateways, describe-nat-gateways, describe-addresses, describe-vpc-endpoints, describe-images, describe-snapshots, describe-instance-image-metadata, get-snapshot-block-public-access-state
 - `elbv2` describe-load-balancers, describe-listeners, describe-target-groups
 - `autoscaling` describe-auto-scaling-groups
-- `rds` describe-db-instances, describe-db-clusters
+- `rds` describe-db-instances, describe-db-clusters, describe-db-snapshot-attributes, describe-db-cluster-snapshot-attributes
 - `acm` list-certificates
-- `lambda` list-functions
+- `lambda` list-functions, list-function-url-configs
 - `ecs` describe-clusters, describe-services
 - `eks` describe-cluster, describe-nodegroup
-- `s3api` list-buckets
+- `s3api` list-buckets, get-public-access-block, get-bucket-policy-status, get-bucket-acl
+- `s3control` get-public-access-block
+- `accessanalyzer` list-analyzers, list-findings
 - `cloudwatch` describe-alarms
 
 ## Read the report
@@ -40,6 +44,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `search_incomplete` means the resource may exist. A missing edge in `trace` does not prove that nothing depends on it.
 - `to_internet` shows a default route, not whether traffic is allowed.
 - `unused` cannot see launch templates or other accounts. `not_checked` lists types it could not judge.
+- `exposed` shows configuration, which can be intended. Types in `not_checked` are unknown, so never call them safe. A `security_group` record is an open rule with no public address found behind it.
 - `[withheld]` replaces a name with unusual characters. The resource exists.
 
 ## Boundaries

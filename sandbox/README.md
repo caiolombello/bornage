@@ -2,7 +2,7 @@
 
 Terraform for a small, short-lived estate with at least one of almost everything bornage reads. Use it to compare bornage with real AWS answers. It costs about one US dollar for a few hours, in two Regions. Destroy it the same day.
 
-Nothing accepts traffic from the internet. The one rule open to the world sits on an internal load balancer.
+In this directory nothing accepts traffic from the internet. The one rule open to the world sits on an internal load balancer.
 
 ```sh
 cd sandbox
@@ -20,6 +20,8 @@ pip install jmespath
 python3 scripts/live_check.py TARGET
 cd sandbox && terraform destroy
 ```
+
+[exposed](exposed/main.tf) is a separate, smaller estate for `bornage exposed`, used the same way from its own directory. One instance accepts two ports from every address, and nothing listens on them. Its buckets, snapshots, image and function stay private. A public bucket is only tested with synthetic data.
 
 `live_check.py` reads every operation with the AWS CLI, with bornage and, if the target has a connection, through Steampipe. It prints counts and field names, never an ID.
 

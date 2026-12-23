@@ -11,9 +11,11 @@ import (
 
 // The catalog is the allowlist. This test is the tripwire for widening it.
 func TestCatalogIsReadOnlyAndConsistent(t *testing.T) {
-	command := regexp.MustCompile(`^(describe|list)-[a-z-]+$`)
-	action := regexp.MustCompile(`^[a-z0-9]+:(Describe|List)[A-Za-z]+$`)
-	column := regexp.MustCompile(`^[a-z_]+$`)
+	// Each read that starts with get is named here, because some of them, such
+	// as get-secret-value, return data and not settings.
+	command := regexp.MustCompile(`^((describe|list)-[a-z-]+|get-(public-access-block|bucket-policy-status|bucket-acl|snapshot-block-public-access-state))$`)
+	action := regexp.MustCompile(`^[a-z0-9-]+:((Describe|List)[A-Za-z]+|Get(AccountPublicAccessBlock|BucketPublicAccessBlock|BucketPolicyStatus|BucketAcl|SnapshotBlockPublicAccessState))$`)
+	column := regexp.MustCompile(`^[a-z][a-z0-9_]+$`)
 	nodes, names := map[string]bool{}, map[string]bool{}
 	for i := range Ops {
 		op := &Ops[i]
@@ -38,7 +40,7 @@ func TestCatalogIsReadOnlyAndConsistent(t *testing.T) {
 				t.Errorf("%s.%s: bad or repeated name", op.Name(), f.Name)
 			}
 			seen[f.Name] = true
-			if _, err := jmespath.Compile(f.Path); err != nil {
+			if _, err := jmespath.Compile(f.Path); (f.Arg == "" && err != nil) || (f.Arg == "") == (f.Path == "") {
 				t.Errorf("%s.%s: %v", op.Name(), f.Name, err)
 			}
 			if f.Ref != "" && !nodes[f.Ref] {
@@ -47,7 +49,7 @@ func TestCatalogIsReadOnlyAndConsistent(t *testing.T) {
 			if f.SQL != "" && op.Table == "" {
 				t.Errorf("%s.%s: SQL without a table", op.Name(), f.Name)
 			}
-			if regexp.MustCompile(`(?i)environ|user_?data|master|password|secret|token|description|policy`).MatchString(f.Name + f.Path + f.SQL) {
+			if regexp.MustCompile(`(?i)environ|user_?data|master|password|secret|token|description|policy`).MatchString(f.Name+f.Path+f.SQL) && f.Kind != Bool && f.Name != "managed_by" { // yes or no holds no secret, and TestManagedBy covers the other
 				t.Errorf("%s.%s: sensitive field", op.Name(), f.Name)
 			}
 		}
@@ -165,7 +167,7 @@ func TestSelect(t *testing.T) {
 }
 
 func TestPolicy(t *testing.T) {
-	data, err := Policy([]*Op{&Ops[1], &Ops[0], &Ops[0]}, []string{"us-west-2", "us-east-1", "us-east-1"})
+	data, err := Policy([]*Op{Find("ec2 describe-volumes"), &Ops[0], &Ops[0]}, []string{"us-west-2", "us-east-1", "us-east-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +223,35 @@ func TestPolicyCoversEveryStep(t *testing.T) {
 	for _, action := range []string{"ecs:DescribeServices", "ecs:ListClusters", "ecs:ListServices"} {
 		if err != nil || !strings.Contains(string(data), action) {
 			t.Error(action, "missing", err)
+		}
+	}
+}
+
+// AWS puts an account ID in RequesterId and names the owner only in the
+// description. The text itself must never come out.
+func TestManagedBy(t *testing.T) {
+	var path string
+	op := Find("ec2 describe-network-interfaces")
+	for _, f := range op.Fields {
+		if f.Name == "managed_by" {
+			path = f.Path
+		}
+	}
+	for face, want := range map[string]any{
+		`{"RequesterManaged":true,"RequesterId":"222222222222","Description":"ELB net/hunter2/1"}`:   "amazon-elb",
+		`{"RequesterManaged":true,"RequesterId":"222222222222","Description":"RDSNetworkInterface"}`: "amazon-rds",
+		`{"RequesterManaged":true,"RequesterId":"amazon-elasticache","Description":"hunter2"}`:       "amazon-elasticache",
+		`{"RequesterManaged":true,"RequesterId":"222222222222","Description":"hunter2"}`:             nil,
+		`{"RequesterManaged":true,"RequesterId":"222222222222"}`:                                     nil,
+		`{"RequesterManaged":false,"Description":"ELB net/mine/1"}`:                                  nil,
+		`{"Description":"RDSNetworkInterface"}`:                                                      nil,
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(face), &v); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := jmespath.Search(path, v); err != nil || got != want {
+			t.Errorf("%s: got %v %v, want %v", face, got, err, want)
 		}
 	}
 }

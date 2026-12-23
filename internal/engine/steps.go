@@ -34,7 +34,11 @@ func (e *Engine) arguments(ctx context.Context, t config.Target, r read) ([][]st
 			values[n], cut[n], codes[n] = e.list(ctx, t, r, step, calls[n])
 		})
 		var next [][]string
+		last := i == len(r.op.Steps)-1
 		for n, call := range calls {
+			if last && r.only != nil {
+				values[n] = slices.DeleteFunc(slices.Clone(values[n]), func(v string) bool { return !r.only(v) })
+			}
 			if codes[n] != "" && (codes[n] != "gone" || i == 0) {
 				return nil, false, codes[n]
 			}
@@ -53,7 +57,12 @@ func (e *Engine) arguments(ctx context.Context, t config.Target, r read) ([][]st
 
 func (e *Engine) list(ctx context.Context, t config.Target, r read, step *catalog.Step, extra []string) ([]string, bool, string) {
 	args := append([]string{r.op.Service, step.Command}, extra...)
-	args = append(args, paging(false, step.NativePageSize, 0)...)
+	args = append(args, fixed(t, step.Extra)...)
+	size := 0
+	if op := catalog.Find(r.op.Service + " " + step.Command); op != nil {
+		size = op.PageSize
+	}
+	args = append(args, paging(false, step.NativePageSize, size)...)
 	args = append(args, "--query", "{ids:"+step.Items+",more:NextToken!=`null`}")
 	var once sync.Once
 	var ids []string

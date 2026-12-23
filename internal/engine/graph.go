@@ -66,9 +66,13 @@ func graphOps() []*catalog.Op {
 func TraceOperations() []*catalog.Op { return graphOps() }
 
 func (e *Engine) graph(ctx context.Context, t config.Target, ops []*catalog.Op) *graph {
+	rows, sources := e.readAll(ctx, t, ops, graphFields)
+	return newGraph(ops, rows, sources)
+}
+
+func newGraph(ops []*catalog.Op, rows [][]report.Record, sources []report.Source) *graph {
 	g := &graph{rows: map[string][]report.Record{}, sources: map[string]report.Source{}, known: map[node]bool{},
 		out: map[node][]edge{}, in: map[node][]edge{}}
-	rows, sources := e.readAll(ctx, t, ops, graphFields)
 	g.reads = sources
 	for i, op := range ops {
 		g.rows[op.Node], g.sources[op.Node] = rows[i], sources[i]

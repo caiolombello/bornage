@@ -36,7 +36,7 @@ var (
 	idPattern      = regexp.MustCompile(`^[a-z]{1,8}-([0-9a-f]{8}|[0-9a-f]{17})$`)
 	slugPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,139}$`)
 	textPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/@+=-]{0,127}$`)
-	arnPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:[A-Za-z0-9._:/@+=,-]{1,512}$`)
+	arnPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[A-Za-z0-9._:/@+=,-]{1,512}$`) // a bucket ARN has no account
 	domainPattern  = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63}){0,10}$`)
 	elbPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:(?:loadbalancer/[a-z]+|targetgroup)/([A-Za-z0-9-]{1,32})/[0-9a-f]+$`)
 	arnNamePattern = regexp.MustCompile(`^arn:aws[a-z-]*:(?:ecs:[a-z0-9-]+:[0-9]{12}:(?:cluster|service)/([A-Za-z0-9_-]{1,255}(?:/[A-Za-z0-9_-]{1,255})?)|eks:[a-z0-9-]+:[0-9]{12}:nodegroup/([A-Za-z0-9_-]{1,100}/[A-Za-z0-9_-]{1,63})/[0-9a-f-]+)$`)
@@ -44,7 +44,7 @@ var (
 	numberPattern  = regexp.MustCompile(`^-?[0-9]{1,15}(\.[0-9]{1,6})?$`)
 	prefixes       = map[string]string{"instance": "i-", "vpc": "vpc-", "subnet": "subnet-", "security_group": "sg-",
 		"volume": "vol-", "network_interface": "eni-", "route_table": "rtb-", "internet_gateway": "igw-",
-		"nat_gateway": "nat-", "elastic_ip": "eipalloc-", "vpc_endpoint": "vpce-"}
+		"nat_gateway": "nat-", "elastic_ip": "eipalloc-", "vpc_endpoint": "vpce-", "image": "ami-", "snapshot": "snap-"}
 )
 
 // Prefix returns the ID prefix of a node type, or empty for named resources.

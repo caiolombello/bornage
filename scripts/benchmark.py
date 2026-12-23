@@ -38,8 +38,9 @@ def everything(env):
     """Every call that trace makes, by hand: lists, then one call per parent."""
     catalog = json.loads(subprocess.check_output(["go", "run", "./scripts/catalogjson"], cwd=ROOT))
     commands = []
+    referenced = {f["Ref"] for op in catalog for f in op["Fields"]}
     for op in catalog:
-        if op["Service"] in ("cloudwatch", "s3api"):  # nothing refers to alarms or buckets
+        if op["Node"] not in referenced and not any(f["Ref"] for f in op["Fields"]):
             continue
         calls = [[]]
         for step in op["Steps"] or []:

@@ -60,7 +60,7 @@ type traceInput struct {
 	Types  []string `json:"types,omitempty" jsonschema:"list only these resource types, without the limit of 20 per type"`
 }
 
-type unusedInput struct {
+type typesInput struct {
 	Targets []string `json:"targets" jsonschema:"targets to read"`
 	Types   []string `json:"types,omitempty" jsonschema:"only these resource types, without the limit of 20 per type"`
 }
@@ -122,6 +122,11 @@ func New(e *engine.Engine, targets []config.Target, o report.Options, version st
 			targetList(p["targets"], names)
 			p["types"].Items.Enum = anys(engine.UnusedTypes())
 		}, s.unused)
+	add(srv, s, "bornage_exposed", "Exposed", "List what is open to the internet or to every AWS account: buckets, snapshots, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Types under not_checked are unknown, not safe. Read-only.", true,
+		func(p map[string]*jsonschema.Schema) {
+			targetList(p["targets"], names)
+			p["types"].Items.Enum = anys(engine.ExposedTypes())
+		}, s.exposed)
 	if slices.ContainsFunc(targets, func(t config.Target) bool { return t.Connection != "" }) {
 		add(srv, s, "bornage_query", "Query", "Run a constrained SELECT through Steampipe. Results may be cached. Read-only.", true,
 			func(p map[string]*jsonschema.Schema) {
@@ -249,11 +254,20 @@ func (s *server) trace(ctx context.Context, in traceInput) (report.Report, int, 
 	return rep, 0, err
 }
 
-func (s *server) unused(ctx context.Context, in unusedInput) (report.Report, int, error) {
+func (s *server) unused(ctx context.Context, in typesInput) (report.Report, int, error) {
 	targets, err := s.pick(in.Targets)
 	if err != nil {
 		return report.Report{}, 0, err
 	}
 	rep, err := s.engine.Unused(ctx, targets, in.Types)
+	return rep, 0, err
+}
+
+func (s *server) exposed(ctx context.Context, in typesInput) (report.Report, int, error) {
+	targets, err := s.pick(in.Targets)
+	if err != nil {
+		return report.Report{}, 0, err
+	}
+	rep, err := s.engine.Exposed(ctx, targets, in.Types)
 	return rep, 0, err
 }
