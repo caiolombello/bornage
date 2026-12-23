@@ -14,7 +14,9 @@ On 2026-12-23 all twenty-five operations returned what the raw AWS CLI 2.36.14 r
 
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
-Not planned: commands that change AWS, a way to read every account at once, and compliance rules. [Powerpipe does those](adr/0006-neighbours.md).
+## Not planned
+
+Commands that change AWS, a way to read every account at once, and compliance rules. [Powerpipe does those](adr/0006-neighbours.md).
 
 ## Known limits
 
