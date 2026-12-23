@@ -88,13 +88,14 @@ Two optional top-level keys: `groups` names lists of targets for `--group`, and 
 | --- | --- |
 | `bornage aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
 | `bornage query SQL` | Read through Steampipe with a small SELECT grammar |
-| `bornage trace ID` | Follow references from one resource, in both directions |
+| `bornage trace ID` | Follow references from one resource, in both directions, and its route to the internet |
+| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers and security groups that nothing uses |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
 | `bornage target list` | List configured targets |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
-| `bornage policy` | Print the IAM policy for the catalog, some operations or `trace` |
+| `bornage policy` | Print the IAM policy for the catalog, some operations, or `trace` and `unused` |
 | `bornage mcp` | Serve the selected targets to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
 | `bornage config init` | Write a starter config |
@@ -107,6 +108,13 @@ bornage aws -g sandbox ec2 describe-instances --count-by instance_state
 # Filter and choose fields
 bornage aws -t lab-east rds describe-db-instances -w publicly_accessible=true --fields engine,multi_az
 
+# Filter by what is not there, and by date. Keep the quotes
+bornage aws -t lab-east ec2 describe-volumes -w 'state!=in-use' -w 'create_time<2026-01-01'
+bornage aws -t lab-east acm list-certificates -w 'not_after<=2027-01-31'
+
+# What nothing uses
+bornage unused -g sandbox
+
 # SQL, rewritten with the target's connection, account and Region
 bornage query -t lab-east "select volume_id, size from aws_ebs_volume where state = 'available' limit 20"
 
@@ -114,6 +122,10 @@ bornage query -t lab-east "select volume_id, size from aws_ebs_volume where stat
 bornage snapshot -t lab-east yesterday.json
 bornage diff yesterday.json -t lab-east
 ```
+
+Filters take `=`, `!=`, `<`, `>`, `<=` and `>=`. On a list, `=` means that it contains the value. An empty value means not set, so `'instance_id='` finds what has no instance. `!=` is the exact opposite of `=`, which includes rows without a value. A date stands for that whole day in UTC. Without quotes the shell reads `<` and `>` as redirection.
+
+`unused` judges only what bornage reads. It does not see launch templates, other accounts or other Regions, and it lists a type under `not_checked` when a read it needs did not finish. Check before you delete.
 
 A snapshot is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
 
@@ -139,7 +151,8 @@ A client can narrow the targets but never add one. For agents that run shell com
 The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope.
 
 - `observed`, `matched` and `returned` count rows read, rows left after filters and records shown.
-- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`) or `bytes` (`--bytes`).
+- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`, or 20 per type in `trace` and `unused`) or `bytes` (`--bytes`).
+- `by_type` counts every match in a long `trace` or `unused` report. Name a type to list all of it.
 - `partial` is true when anything failed or was cut.
 - `error` belongs to one scope and has a stable `code`, a `hint` and `retryable`. Other scopes still answer.
 - `freshness` is `live`, `may_be_cached` for Steampipe, or `local`.

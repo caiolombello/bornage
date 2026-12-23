@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -82,7 +83,11 @@ type Result struct {
 	Truncated []string `json:"truncated"`
 	Reads     int      `json:"reads,omitempty"`   // upstream reads behind this result
 	Sources   []Source `json:"sources,omitempty"` // the ones worth a look
-	Records   []Record `json:"records"`
+	// NotChecked names resource types that unused could not judge.
+	NotChecked []string `json:"not_checked,omitempty"`
+	Note       string   `json:"note,omitempty"`
+	ByType     []Record `json:"by_type,omitempty"` // counts before any limit
+	Records    []Record `json:"records"`
 }
 
 // Compared holds when the two sides of a diff were read.
@@ -166,7 +171,7 @@ func Render(r Report, o Options) ([]byte, error) {
 			budget -= allowed
 			keep := min(count, allowed)
 			count -= keep
-			if allowed < len(item.Records) {
+			if allowed < len(item.Records) && !slices.Contains(item.Truncated, "records") {
 				item.Truncated = append(item.Truncated, "records")
 			}
 			if keep < allowed {
@@ -174,7 +179,7 @@ func Render(r Report, o Options) ([]byte, error) {
 			}
 			item.Returned = keep
 			item.Records = append([]Record{}, item.Records[:keep]...)
-			if len(item.Truncated) > 0 {
+			if len(item.Truncated)+len(item.NotChecked) > 0 {
 				r.Partial = true
 			}
 			r.Results[i] = item
@@ -266,6 +271,19 @@ func table(r Report) ([]byte, error) {
 				fmt.Fprintf(&buf, "  %d %s, %d matched, %d observed\n", item.Returned, unit, item.Matched, item.Observed)
 			}
 		}
+		for _, group := range item.ByType {
+			var words []string
+			for _, c := range group {
+				words = append(words, display(c.Value))
+			}
+			fmt.Fprintf(&buf, "    %s\n", strings.Join(words, "  "))
+		}
+		if len(item.NotChecked) > 0 {
+			fmt.Fprintf(&buf, "  ! not checked: %s\n", strings.Join(item.NotChecked, ", "))
+		}
+		if item.Note != "" {
+			fmt.Fprintf(&buf, "  %s\n", item.Note)
+		}
 		for _, t := range item.Truncated {
 			fmt.Fprintf(&buf, "  ! incomplete: %s\n", truncation[t])
 		}
@@ -283,7 +301,7 @@ func table(r Report) ([]byte, error) {
 
 var truncation = map[string]string{
 	"source":  "the account has more items than one read returns, counts are lower bounds",
-	"records": "more records matched than the record limit allows",
+	"records": "more records matched than are listed here",
 	"bytes":   "more records matched than --bytes allows",
 }
 

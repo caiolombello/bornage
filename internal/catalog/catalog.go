@@ -84,17 +84,6 @@ func (o *Op) Select(names []string, sql bool) ([]*Field, bool) {
 	return out, true
 }
 
-// FieldNames lists what the operation can return, for error messages.
-func (o *Op) FieldNames(sql bool) string {
-	var names []string
-	for _, f := range o.Fields {
-		if !sql || f.SQL != "" {
-			names = append(names, f.Name)
-		}
-	}
-	return strings.Join(names, ", ")
-}
-
 func Find(name string) *Op {
 	for i := range Ops {
 		if Ops[i].Name() == name {
@@ -181,6 +170,7 @@ var Ops = []Op{
 			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
 			{Name: "world_open_rules", Path: "length(not_null(IpPermissions,`[]`)[?IpRanges[?CidrIp=='0.0.0.0/0'] || Ipv6Ranges[?CidrIpv6=='::/0']])", Kind: Number, Default: true},
 			{Name: "ingress_group_ids", Path: "IpPermissions[].UserIdGroupPairs[].GroupId", Kind: ID, List: true, Ref: "security_group"},
+			{Name: "egress_group_ids", Path: "IpPermissionsEgress[].UserIdGroupPairs[].GroupId", Kind: ID, List: true, Ref: "security_group"},
 		},
 	},
 	{
@@ -226,7 +216,7 @@ var Ops = []Op{
 	},
 	{
 		// A subnet without an explicit association uses the main route table of
-		// its VPC. The API does not list that link, so neither does this entry.
+		// its VPC. The API does not list that link. trace adds it.
 		Service: "ec2", Command: "describe-route-tables", Node: "route_table", Items: "RouteTables",
 		Table: "aws_vpc_route_table", Action: "ec2:DescribeRouteTables",
 		Fields: []Field{

@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 )
 
 // Target binds one name to exactly one account, Region and role.
@@ -184,12 +187,12 @@ func (c *Config) Select(names, groups []string) ([]Target, error) {
 	for _, g := range groups {
 		members, ok := c.Groups[g]
 		if !ok {
-			return nil, ErrScope
+			return nil, c.scopeError()
 		}
 		all = append(all, members...)
 	}
 	if len(all) == 0 || len(all) > 16 {
-		return nil, ErrScope
+		return nil, c.scopeError()
 	}
 	byName := map[string]Target{}
 	for _, t := range c.Targets {
@@ -199,12 +202,44 @@ func (c *Config) Select(names, groups []string) ([]Target, error) {
 	for _, n := range all {
 		t, ok := byName[n]
 		if !ok {
-			return nil, ErrScope
+			return nil, c.scopeError()
 		}
 		out = append(out, t)
 		delete(byName, n)
 	}
 	return out, nil
+}
+
+// ScopeError names the configured targets and groups, never what the caller
+// asked for.
+type ScopeError struct{ names string }
+
+func (e *ScopeError) Error() string { return ErrScope.Error() + e.names }
+func (e *ScopeError) Unwrap() error { return ErrScope }
+
+func (c *Config) scopeError() error {
+	var targets, groups []string
+	for _, t := range c.Targets {
+		targets = append(targets, t.Name)
+	}
+	for g := range c.Groups {
+		groups = append(groups, g)
+	}
+	slices.Sort(groups)
+	text := ""
+	for _, set := range []struct {
+		label string
+		names []string
+	}{{"Targets", targets}, {"Groups", groups}} {
+		const most = 30
+		if n := len(set.names); n > most {
+			set.names = append(set.names[:most:most], fmt.Sprintf("and %d more", n-most))
+		}
+		if len(set.names) > 0 {
+			text += ". " + set.label + ": " + strings.Join(set.names, ", ")
+		}
+	}
+	return &ScopeError{text}
 }
 
 const template = `{

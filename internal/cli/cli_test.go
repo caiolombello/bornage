@@ -62,10 +62,29 @@ func TestDeniedBeforeAnythingStarts(t *testing.T) {
 func TestFieldErrorsNameWhatExists(t *testing.T) {
 	fixturetest.Install(t)
 	for want, extra := range map[string]string{"instance_id, instance_state": "--fields=DO_NOT_PRINT", "subnet_id, vpc_id": "--where=DO_NOT_PRINT=1",
-		"instance_state=pending|running": "--where=instance_state=DO_NOT_PRINT", "launch_time": "--count-by=DO_NOT_PRINT"} {
+		"Values of instance_state: pending, running": "--where=instance_state=DO_NOT_PRINT", "launch_time": "--count-by=DO_NOT_PRINT"} {
 		var out, errs bytes.Buffer
 		if code := runTest(t.Context(), nil, &out, &errs, []string{"aws", "-t", "lab-east", "ec2", "describe-instances", extra}); code != 2 || !strings.Contains(errs.String(), want) || strings.Contains(errs.String(), "DO_NOT_PRINT") {
 			t.Error(extra, code, errs.String())
+		}
+	}
+}
+
+func TestScopeAndTypeErrorsNameWhatExists(t *testing.T) {
+	fixturetest.Install(t)
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"Targets: lab-east, ", []string{"aws", "ec2", "describe-vpcs"}}, {"Groups: sandbox", []string{"aws", "-t", "DO_NOT_PRINT", "ec2", "describe-vpcs"}},
+		{"Targets: lab-east, ", []string{"unused", "-g", "DO_NOT_PRINT"}}, {"Types: volume, elastic_ip", []string{"unused", "-t", "lab-east", "DO_NOT_PRINT"}},
+		{"db_instance, ", []string{"trace", "-t", "lab-east", "orders", "--type", "DO_NOT_PRINT"}},
+		{"in quotes", []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after"}}, // what is left of not_after>2027 without quotes
+		{"Fields: size, create_time", []string{"aws", "-t", "lab-east", "ec2", "describe-volumes", "-w", "state<DO_NOT_PRINT"}},
+	} {
+		var out, errs bytes.Buffer
+		if code := runTest(t.Context(), nil, &out, &errs, tc.args); code != 2 || !strings.Contains(errs.String(), tc.want) || strings.Contains(errs.String(), "DO_NOT_PRINT") {
+			t.Error(tc.args, code, errs.String())
 		}
 	}
 }
@@ -93,6 +112,9 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		{0, []string{"query", "-t", "lab-east", "select name from aws_vpc"}},
 		{0, []string{"diff", "BEFORE", "-t", "lab-east"}}, {1, []string{"diff", "DENIED", "-t", "denied"}},
 		{0, []string{"trace", "-t", "lab-east", "orders"}}, {1, []string{"trace", "-t", "denied", "orders"}},
+		{0, []string{"trace", "-t", "lab-east", "vpc-2eaab44b18419b310", "--depth", "2"}}, {0, []string{"trace", "-t", "lab-east", "orders", "--type", "subnet"}},
+		{0, []string{"unused", "-g", "sandbox"}}, {1, []string{"unused", "-t", "denied"}}, {1, []string{"unused", "-t", "expired", "-t", "lab-east", "volume"}},
+		{0, []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after<2026-04-30", "-w", "type!=PRIVATE"}},
 	} {
 		for i, arg := range tc.args {
 			if target := map[string]string{"BEFORE": "lab-east", "DENIED": "denied"}[arg]; target != "" {

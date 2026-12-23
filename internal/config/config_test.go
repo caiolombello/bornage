@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,8 +111,19 @@ func TestSelect(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	for _, bad := range [][2][]string{{nil, nil}, {{"*"}, nil}, {{"a", "a"}, nil}, {{"a"}, {"g"}}, {nil, {"nope"}}} {
-		if _, err := c.Select(bad[0], bad[1]); err != ErrScope {
+		if _, err := c.Select(bad[0], bad[1]); !errors.Is(err, ErrScope) || strings.Contains(err.Error(), "nope") {
 			t.Errorf("accepted %v", bad)
 		}
+	}
+}
+
+func TestScopeErrorListsAreCapped(t *testing.T) {
+	c := &Config{}
+	for i := range 40 {
+		c.Targets = append(c.Targets, Target{Name: fmt.Sprintf("t%02d", i)})
+	}
+	_, err := c.Select(nil, nil)
+	if err == nil || !strings.HasSuffix(err.Error(), ", t29, and 10 more") {
+		t.Fatal(err)
 	}
 }

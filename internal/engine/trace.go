@@ -7,28 +7,39 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/caiolombello/bornage/internal/catalog"
 	"github.com/caiolombello/bornage/internal/config"
 	"github.com/caiolombello/bornage/internal/report"
 )
 
-type node struct{ kind, id string }
-
-type edge struct {
-	from, to node
-	via      string
+type Trace struct {
+	ID    string // or type/name
+	Depth int
+	Types []string // only list these, and all of them
 }
 
 var traceInput = regexp.MustCompile(`^(?:([a-z_]{2,24})/)?([A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,127})$`)
 
+// TraceTypes returns the resource types a trace can list.
+func TraceTypes() []string {
+	kinds := []string{"public_ip"}
+	for _, op := range graphOps() {
+		kinds = append(kinds, op.Node)
+	}
+	for _, kind := range outside {
+		kinds = append(kinds, kind)
+	}
+	slices.Sort(kinds)
+	return kinds
+}
+
 // Trace reads every operation that takes part in the reference graph and
 // walks outwards from one resource, in both directions.
-func (e *Engine) Trace(ctx context.Context, targets []config.Target, input string, depth int) (report.Report, error) {
-	m := traceInput.FindStringSubmatch(input)
-	if m == nil || len(targets) != 1 || depth < 1 || depth > 6 {
+func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (report.Report, error) {
+	m := traceInput.FindStringSubmatch(in.ID)
+	if m == nil || len(targets) != 1 || in.Depth < 1 || in.Depth > 6 {
 		return report.Report{}, ErrTrace
 	}
-	if err := e.limits(); err != nil {
+	if err := cmp.Or(checkTypes(in.Types, TraceTypes()), e.limits()); err != nil {
 		return report.Report{}, err
 	}
 	t := targets[0]
@@ -40,8 +51,10 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 	defer cancel()
 	res := report.Result{Scope: scope(t)}
 	rep := report.Report{Operation: "trace", Freshness: "live"}
+	for _, kind := range in.Types {
+		rep.Filter = append(rep.Filter, "type="+kind)
+	}
 	finish := func() (report.Report, error) {
-		res.Sources = notable(res.Sources)
 		rep.Results = []report.Result{res}
 		return rep, audit(rep)
 	}
@@ -49,46 +62,10 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 		res.Error = problem(code)
 		return finish()
 	}
-	ops := graphOps()
-	var rows [][]report.Record
-	rows, res.Sources = e.readAll(ctx, t, ops, graphFields)
-	res.Reads = len(ops)
-	known := map[node]bool{}
-	out, in := map[node][]edge{}, map[node][]edge{}
-	for i, op := range ops {
-		if res.Sources[i].Truncated {
-			res.Truncated = []string{"source"}
-		}
-		res.Observed += len(rows[i])
-		for _, row := range rows[i] {
-			from := node{op.Node, row.Get(op.Key().Name).(string)}
-			known[from] = true
-			for _, f := range graphFields(op)[1:] {
-				var ids []string
-				switch v := row.Get(f.Name).(type) {
-				case string:
-					ids = []string{v}
-				case []string:
-					ids = v
-				}
-				for _, id := range ids {
-					ed := edge{from, node{f.Ref, id}, f.Name}
-					if ed.from == ed.to {
-						continue
-					}
-					out[from] = append(out[from], ed)
-					in[ed.to] = append(in[ed.to], ed)
-				}
-			}
-		}
-	}
+	g := e.graph(ctx, t, graphOps())
+	g.account(&res)
 	var starts []node
-	for _, set := range []map[node][]edge{in, out} {
-		for n := range set {
-			known[n] = true
-		}
-	}
-	for n := range known {
+	for n := range g.known {
 		if n.id == m[2] && (m[1] == "" || m[1] == n.kind) {
 			starts = append(starts, n)
 		}
@@ -100,82 +77,111 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, input strin
 	if len(starts) == 0 {
 		// Absence only means something when every read was complete.
 		res.Error = problem("not_found")
-		if len(res.Truncated) > 0 || slices.ContainsFunc(res.Sources, func(s report.Source) bool { return s.Error != nil }) {
+		if len(res.Sources) > 0 {
 			res.Error = problem("search_incomplete")
 		}
 		return finish()
 	}
-	res.Records = append(walk(starts[0], out, "references", depth), walk(starts[0], in, "referenced_by", depth)...)
-	res.Matched = len(res.Records)
+	records := g.toInternet(starts[0])
+	records = append(records, walk(starts[0], g.out, "references", in.Depth)...)
+	records = append(records, walk(starts[0], g.in, "referenced_by", in.Depth)...)
+	digest(&res, records, in.Types, "direction", "type")
 	return finish()
 }
 
-// notable keeps the reads that failed or stopped early. Naming each complete
-// read would cost an agent more than the answer.
-func notable(sources []report.Source) []report.Source {
-	return slices.DeleteFunc(sources, func(s report.Source) bool { return s.Error == nil && !s.Truncated })
+// account copies what the reads behind a graph say about completeness.
+func (g *graph) account(res *report.Result) {
+	res.Reads = len(g.reads)
+	for _, s := range g.reads {
+		res.Observed += s.Observed
+		if s.Truncated {
+			res.Truncated = []string{"source"}
+		}
+	}
+	res.Sources = notable(g.reads)
 }
 
-// walk is a breadth-first search, so each resource appears once per
-// direction at its shortest distance.
-func walk(start node, edges map[node][]edge, direction string, depth int) []report.Record {
-	seen := map[node]bool{start: true}
-	level := []node{start}
-	var records []report.Record
-	for d := 1; d <= depth && len(level) > 0; d++ {
-		type hop struct {
-			to, from node
-			via      string
-		}
-		var hops []hop
-		for _, n := range level {
-			for _, ed := range edges[n] {
-				to := ed.to
-				if direction == "referenced_by" {
-					to = ed.from
-				}
-				hops = append(hops, hop{to, n, ed.via})
+// outside maps ID prefixes of default route targets that bornage does not
+// read. The path is known to leave through them and nothing more.
+var outside = map[string]string{"tgw-": "transit_gateway", "pcx-": "vpc_peering", "vgw-": "vpn_gateway"}
+
+// toInternet follows the IPv4 default route of each subnet the resource sits
+// in: subnet, route table, gateway, public address. It returns nothing for a
+// subnet without a usable default route. A route is not reachability, since
+// security groups, network ACLs and firewalls are not evaluated.
+func (g *graph) toInternet(start node) []report.Record {
+	type entry struct {
+		subnet node
+		via    string
+	}
+	subnets := []entry{{subnet: start}}
+	if start.kind != "subnet" {
+		subnets = nil
+		for _, ed := range g.out[start] {
+			// A route table points at the subnets that use it, not the reverse.
+			if ed.to.kind == "subnet" && start.kind != "route_table" {
+				subnets = append(subnets, entry{ed.to, ed.via})
 			}
 		}
-		slices.SortFunc(hops, func(a, b hop) int {
-			return cmp.Or(strings.Compare(a.to.kind, b.to.kind), strings.Compare(a.to.id, b.to.id),
-				strings.Compare(a.from.id, b.from.id), strings.Compare(a.via, b.via))
-		})
-		level = nil
-		for _, h := range hops {
-			if seen[h.to] {
+	}
+	slices.SortFunc(subnets, func(a, b entry) int { return strings.Compare(a.subnet.id, b.subnet.id) })
+	var records []report.Record
+	seen := map[[2]node]bool{}
+	for _, s := range subnets {
+		for _, ed := range g.in[s.subnet] {
+			if ed.from.kind != "route_table" {
 				continue
 			}
-			seen[h.to] = true
-			level = append(level, h.to)
-			records = append(records, report.Record{{Name: "direction", Value: direction}, {Name: "depth", Value: d},
-				{Name: "type", Value: h.to.kind}, {Name: "id", Value: h.to.id}, {Name: "via", Value: h.via}, {Name: "from", Value: h.from.id}})
+			target, _ := g.row(ed.from).Get("default_route_target").(string)
+			exit, addresses := g.exit(target)
+			if exit.id == "" {
+				continue
+			}
+			depth := 1
+			add := func(to, from node, via string) {
+				if !seen[[2]node{from, to}] {
+					seen[[2]node{from, to}] = true
+					records = append(records, step("to_internet", depth, to, via, from))
+				}
+			}
+			if s.subnet != start {
+				add(s.subnet, start, s.via)
+				depth++
+			}
+			add(ed.from, s.subnet, ed.via)
+			depth++
+			add(exit, ed.from, "default_route_target")
+			depth++
+			for _, ip := range addresses {
+				add(node{"public_ip", ip}, exit, "public_ips")
+			}
 		}
 	}
 	return records
 }
 
-// graphOps returns the operations that hold or receive a reference.
-func graphOps() []*catalog.Op {
-	var ops []*catalog.Op
-	for i := range catalog.Ops {
-		op := &catalog.Ops[i]
-		if len(graphFields(op)) > 1 || catalog.Prefix(op.Node) != "" {
-			ops = append(ops, op)
+// exit resolves the target of a default route. A gateway that is gone leaves
+// the route behind, so it must be in the inventory to count.
+func (g *graph) exit(id string) (node, []string) {
+	for prefix, kind := range outside {
+		if strings.HasPrefix(id, prefix) {
+			return node{kind, id}, nil
 		}
 	}
-	return ops
-}
-
-func graphFields(op *catalog.Op) []*catalog.Field {
-	fields := []*catalog.Field{op.Key()}
-	for i := range op.Fields {
-		if op.Fields[i].Ref != "" {
-			fields = append(fields, &op.Fields[i])
+	switch {
+	case strings.HasPrefix(id, "igw-"):
+		if n := (node{"internet_gateway", id}); g.row(n) != nil {
+			return n, nil
+		}
+	case strings.HasPrefix(id, "nat-"):
+		n := node{"nat_gateway", id}
+		if row := g.row(n); row != nil && row.Get("state") == "available" {
+			return n, texts(row.Get("public_ips"))
+		}
+	case strings.HasPrefix(id, "eni-"):
+		if n := (node{"network_interface", id}); g.row(n) != nil {
+			return n, nil
 		}
 	}
-	return fields
+	return node{}, nil
 }
-
-// TraceOperations returns what a trace reads, for policy generation.
-func TraceOperations() []*catalog.Op { return graphOps() }
