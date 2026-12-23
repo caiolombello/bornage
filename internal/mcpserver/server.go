@@ -123,12 +123,12 @@ func New(e *engine.Engine, targets []config.Target, o report.Options, version st
 			p["depth"].Minimum, p["depth"].Maximum = &one, &depth
 			p["types"].Items.Enum = anys(engine.TraceTypes())
 		}, s.trace)
-	add(srv, s, "bornage_unused", "Unused", "List volumes, addresses, gateways, load balancers, target groups, interfaces and security groups that nothing uses, with what they cost a month at AWS list price. Read-only.", true,
+	add(srv, s, "bornage_unused", "Unused", "List volumes, addresses, gateways, load balancers, target groups, interfaces and security groups that nothing uses, stopped instances and databases, and what AWS Compute Optimizer calls idle, with what they cost a month at AWS list price. Read-only.", true,
 		func(p map[string]*jsonschema.Schema) {
 			targetList(p["targets"], names)
 			p["types"].Items.Enum = anys(engine.UnusedTypes())
 		}, s.unused)
-	add(srv, s, "bornage_exposed", "Exposed", "List what is open to the internet or to every AWS account: buckets, snapshots, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Types under not_checked are unknown, not safe. Read-only.", true,
+	add(srv, s, "bornage_exposed", "Exposed", "List what is open to the internet or to every AWS account: buckets, snapshots, instances, databases, load balancers, function URLs, EKS endpoints and security groups. role_access tells what the IAM role of an instance or function allows. Types under not_checked and an empty role_access are unknown, not safe. Read-only.", true,
 		func(p map[string]*jsonschema.Schema) {
 			targetList(p["targets"], names)
 			p["types"].Items.Enum = anys(engine.ExposedTypes())

@@ -200,19 +200,30 @@ func TestSnapshotAndDiff(t *testing.T) {
 func TestLocalCommands(t *testing.T) {
 	path := fixturetest.Install(t)
 	for want, args := range map[string][]string{
-		"bornage ":                    {"version"},
-		"Read-only AWS inventory":     {"--help"},
-		"--count-by":                  {"help", "aws"},
-		"urn:bornage:report:v1":       {"schema"},
-		"us-west-2":                   {"policy", "-g", "sandbox"},
-		"rds:DescribeDBInstances":     {"policy", "--trace"},
-		"eks:DescribeClusterVersions": {"policy", "--expiring"},
-		"bash completion":             {"completion", "bash"},
-		"lab-east":                    {"__complete", "aws", "--target", ""},
+		"bornage ":                                   {"version"},
+		"Read-only AWS inventory":                    {"--help"},
+		"--count-by":                                 {"help", "aws"},
+		"urn:bornage:report:v1":                      {"schema"},
+		"us-west-2":                                  {"policy", "-g", "sandbox"},
+		"rds:DescribeDBInstances":                    {"policy", "--trace"},
+		"eks:DescribeClusterVersions":                {"policy", "--expiring"},
+		"iam:GetAccountAuthorizationDetails":         {"policy", "--exposed", "--optional"},
+		"compute-optimizer:GetIdleRecommendations":   {"policy", "--trace", "--optional"},
+		`"compute-optimizer:GetIdleRecommendations"`: {"policy", "--optional", "-t", "lab-east"},
+		`"BornageReadGlobal"`:                        {"policy", "--operation", "iam get-account-authorization-details"},
+		"bash completion":                            {"completion", "bash"},
+		"lab-east":                                   {"__complete", "aws", "--target", ""},
 	} {
 		var out, errs bytes.Buffer
 		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || !strings.Contains(out.String(), want) {
 			t.Errorf("%v: exit %d %s", args, code, errs.String())
+		}
+	}
+	// Nobody gets the optional permissions without asking for them.
+	for _, args := range [][]string{{"policy"}, {"policy", "--trace", "--exposed", "--expiring"}, {"policy", "--operation", "ec2 describe-vpcs", "--optional"}} {
+		var out, errs bytes.Buffer
+		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || strings.Contains(out.String(), "iam:") || strings.Contains(out.String(), "compute-optimizer:") || !strings.Contains(out.String(), "ec2:") {
+			t.Errorf("%v: exit %d %s", args, code, out.String())
 		}
 	}
 	t.Setenv("BORNAGE_CONFIG", filepath.Join(t.TempDir(), "sub", "config.json"))

@@ -8,6 +8,7 @@ var problems = map[string]report.Problem{
 	"invalid_home":          {Hint: "HOME must be an absolute path"},
 	"session_expired":       {Hint: "sign in again for this profile outside bornage, then retry", Retryable: true},
 	"access_denied":         {Hint: "the role lacks this read action, compare it with: bornage policy"},
+	"not_enabled":           {Hint: "this service or Region is not turned on for the account"},
 	"throttled":             {Hint: "AWS is limiting requests, wait and use fewer targets", Retryable: true},
 	"gone":                  {Hint: "the resource disappeared during the read, run it again", Retryable: true},
 	"unset":                 {Hint: "nothing is configured for this resource"},

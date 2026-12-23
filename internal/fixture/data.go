@@ -69,6 +69,7 @@ func Response(a Account, operation string) any {
 	arn := func(service, resource string) string {
 		return fmt.Sprintf("arn:aws:%s:%s:%s:%s", service, a.Region, a.ID, resource)
 	}
+	role := func(name string) string { return "arn:aws:iam::" + a.ID + ":role/shop/" + name }
 	type host struct{ name, state, kind, subnet, group string }
 	var hosts []host
 	for i := 1; i <= 100; i++ {
@@ -92,12 +93,15 @@ func Response(a Account, operation string) any {
 	case "ec2 describe-instances":
 		reservations := list{}
 		for i, h := range hosts {
-			n := fmt.Sprint(i)
+			n, reason := fmt.Sprint(i), ""
+			if h.state == "stopped" {
+				reason = "User initiated (2026-10-05 18:30:00 GMT)"
+			}
 			reservations = append(reservations, obj{
 				"ReservationId": id("r-", n), "OwnerId": a.ID, "Groups": list{},
 				"Instances": list{obj{
 					"InstanceId": id("i-", h.name), "InstanceType": h.kind, "ImageId": id("ami-", "base"),
-					"State": obj{"Code": 16, "Name": h.state}, "LaunchTime": stamp(i), "Architecture": "arm64",
+					"State": obj{"Code": 16, "Name": h.state}, "StateTransitionReason": reason, "LaunchTime": stamp(i), "Architecture": "arm64",
 					"Placement":        obj{"AvailabilityZone": a.Region + h.subnet[len(h.subnet)-1:], "Tenancy": "default", "GroupName": ""},
 					"PrivateIpAddress": fmt.Sprintf("10.20.%d.%d", i/50, 10+i), "PrivateDnsName": "ip-10-20-0-10.ec2.internal", "PublicDnsName": "",
 					"SubnetId": id("subnet-", h.subnet), "VpcId": vpc, "SecurityGroups": sg(h.group), "Tags": tags(h.name),
@@ -296,11 +300,11 @@ func Response(a Account, operation string) any {
 	case "eks list-nodegroups":
 		return obj{"nodegroups": list{"general"}}
 	case "eks describe-cluster":
-		return obj{"cluster": obj{"name": "platform", "arn": arn("eks", "cluster/platform"), "status": "ACTIVE", "version": "1.34", "createdAt": "2026-03-06T09:00:00.123000-03:00", "endpoint": Secret,
+		return obj{"cluster": obj{"name": "platform", "arn": arn("eks", "cluster/platform"), "status": "ACTIVE", "version": "1.34", "createdAt": "2026-03-06T09:00:00.123000-03:00", "endpoint": Secret, "roleArn": role("platform"),
 			"certificateAuthority": obj{"data": Secret}, "resourcesVpcConfig": obj{"vpcId": vpc, "subnetIds": ids("subnet-", "app-a", "app-b"), "securityGroupIds": ids("sg-", "app"), "clusterSecurityGroupId": id("sg-", "app"),
 				"endpointPublicAccess": true, "endpointPrivateAccess": true, "publicAccessCidrs": list{"0.0.0.0/0"}}}}
 	case "eks describe-nodegroup":
-		return obj{"nodegroup": obj{"nodegroupName": "general", "nodegroupArn": arn("eks", "nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"), "clusterName": "platform", "status": "ACTIVE", "version": "1.34",
+		return obj{"nodegroup": obj{"nodegroupName": "general", "nodeRole": role("platform-nodes"), "nodegroupArn": arn("eks", "nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"), "clusterName": "platform", "status": "ACTIVE", "version": "1.34",
 			"capacityType": "ON_DEMAND", "createdAt": "2026-03-06T09:20:00.123000-03:00", "scalingConfig": obj{"minSize": 2, "maxSize": 10, "desiredSize": 3}, "instanceTypes": list{"m7g.large"}, "subnets": ids("subnet-", "app-a", "app-b"),
 			"labels": obj{"note": Secret}, "resources": obj{"autoScalingGroups": list{obj{"name": "worker"}}}}}
 	case "eks describe-cluster-versions":
@@ -380,13 +384,25 @@ func Response(a Account, operation string) any {
 		return obj{"AutoScalingGroups": list{checkout, group("worker", 60, 98)}}
 	case "rds describe-db-instances":
 		db := func(name, engine, version string, public bool) obj {
-			return obj{"DBInstanceIdentifier": name, "DBInstanceArn": arn("rds", "db:"+name), "DBInstanceStatus": "available", "Engine": engine, "EngineVersion": version,
+			return obj{"DBInstanceIdentifier": name, "DBInstanceArn": arn("rds", "db:"+name), "DBInstanceStatus": "available", "AllocatedStorage": 100, "StorageType": "gp3", "Engine": engine, "EngineVersion": version,
 				"DBInstanceClass": "db.r7g.large", "MasterUsername": Secret, "Endpoint": obj{"Address": Secret, "Port": 5432}, "MultiAZ": !public, "PubliclyAccessible": public, "StorageEncrypted": true, "DeletionProtection": !public, "BackupRetentionPeriod": 7,
 				"DBSubnetGroup":     obj{"VpcId": vpc, "Subnets": list{obj{"SubnetIdentifier": id("subnet-", "data-a")}, obj{"SubnetIdentifier": id("subnet-", "data-b")}}},
 				"VpcSecurityGroups": list{obj{"VpcSecurityGroupId": id("sg-", "data"), "Status": "active"}}}
 		}
-		return obj{"DBInstances": list{db("orders", "postgres", "17.4", false), db("reporting", "mysql", "8.4.5", true),
-			db("ledger-1", "aurora-postgresql", "17.4", false), db("ledger-2", "aurora-postgresql", "17.4", false)}}
+		archive, first, second := db("archive", "mariadb", "11.4.5", false), db("ledger-1", "aurora-postgresql", "17.4", false), db("ledger-2", "aurora-postgresql", "17.4", false)
+		archive["DBInstanceStatus"] = "stopped"
+		for _, member := range []obj{first, second} { // Aurora reports one meaningless GB
+			member["DBClusterIdentifier"], member["StorageType"], member["AllocatedStorage"] = "ledger", "aurora", 1
+		}
+		return obj{"DBInstances": list{archive, db("orders", "postgres", "17.4", false), db("reporting", "mysql", "8.4.5", true), first, second}}
+	case "iam get-account-authorization-details":
+		return authorization(a, role)
+	case "compute-optimizer get-idle-recommendations":
+		idle := func(resource, kind string, saving float64) obj {
+			return obj{"resourceArn": resource, "resourceId": Secret, "resourceType": kind, "accountId": a.ID, "finding": "Idle", "findingDescription": Secret, "lookBackPeriodInDays": 14.0, "lastRefreshTimestamp": "2026-12-22T09:00:00.123000-03:00",
+				"savingsOpportunity": obj{"savingsOpportunityPercentage": 100.0, "estimatedMonthlySavings": obj{"currency": "USD", "value": saving}}, "tags": list{obj{"key": "note", "value": Secret}}}
+		}
+		return obj{"idleRecommendations": list{idle(arn("ecs", "service/shop/search"), "ECSService", 41.237), idle(arn("ec2", "volume/"+id("vol-", "orphan0")), "EBSVolume", 20)}, "errors": list{}}
 	case "rds describe-db-major-engine-versions":
 		version := func(engine, major, standard, extended string) obj {
 			v := obj{"Engine": engine, "MajorEngineVersion": major}
@@ -421,11 +437,11 @@ func Response(a Account, operation string) any {
 	case "lambda list-functions":
 		env := obj{"Variables": obj{"API_TOKEN": Secret}}
 		return obj{"Functions": list{
-			obj{"FunctionName": "receipts", "FunctionArn": arn("lambda", "function:receipts"), "Runtime": "python3.13", "LastModified": "2026-02-10T12:00:00.000+0000", "PackageType": "Zip", "MemorySize": 512, "Timeout": 30, "Environment": env,
+			obj{"FunctionName": "receipts", "Role": role("receipts"), "FunctionArn": arn("lambda", "function:receipts"), "Runtime": "python3.13", "LastModified": "2026-02-10T12:00:00.000+0000", "PackageType": "Zip", "MemorySize": 512, "Timeout": 30, "Environment": env,
 				"VpcConfig": obj{"VpcId": vpc, "SubnetIds": ids("subnet-", "app-a", "app-b"), "SecurityGroupIds": ids("sg-", "app")}},
-			obj{"FunctionName": "thumbnails", "FunctionArn": arn("lambda", "function:thumbnails"), "Runtime": "nodejs22.x", "LastModified": "2026-02-11T12:00:00.000+0000", "PackageType": "Zip", "MemorySize": 256, "Timeout": 10, "Environment": env,
+			obj{"FunctionName": "thumbnails", "Role": role("thumbnails"), "FunctionArn": arn("lambda", "function:thumbnails"), "Runtime": "nodejs22.x", "LastModified": "2026-02-11T12:00:00.000+0000", "PackageType": "Zip", "MemorySize": 256, "Timeout": 10, "Environment": env,
 				"VpcConfig": obj{"VpcId": "", "SubnetIds": list{}, "SecurityGroupIds": list{}}},
-			obj{"FunctionName": "resizer", "FunctionArn": arn("lambda", "function:resizer"), "LastModified": "2026-02-12T12:00:00.000+0000", "PackageType": "Image", "MemorySize": 1024, "Timeout": 60, "Environment": env},
+			obj{"FunctionName": "resizer", "Role": role("receipts"), "FunctionArn": arn("lambda", "function:resizer"), "LastModified": "2026-02-12T12:00:00.000+0000", "PackageType": "Image", "MemorySize": 1024, "Timeout": 60, "Environment": env},
 		}}
 	case "cloudwatch describe-alarms":
 		alarm := func(name, state, namespace, metric string) obj {
@@ -462,6 +478,50 @@ func Answer(a Account, operation string, flags map[string][]string) any {
 		}
 	}
 	return Narrow(Response(a, operation), flags)
+}
+
+// authorization returns one role for each way a policy can allow everything,
+// and for ways that only look like it. IAM accepts one value or a list for the
+// parts of a policy.
+func authorization(a Account, role func(string) string) obj {
+	local := func(name string) string { return "arn:aws:iam::" + a.ID + ":policy/shop/" + name }
+	all := obj{"Effect": "Allow", "Action": "*", "Resource": "*"}
+	some := obj{"Effect": "Allow", "Action": list{"s3:GetObject", "sqs:*"}, "Resource": "*", "Sid": Secret}
+	guarded := obj{"Effect": "Allow", "Action": list{"*"}, "Resource": list{"*"}, "Condition": obj{"StringEquals": obj{"aws:PrincipalTag/note": Secret}}}
+	policy := func(name string, versions ...any) obj {
+		list := list{}
+		for i, statement := range versions { // the first one is the default
+			list = append(list, obj{"VersionId": fmt.Sprint("v", i+1), "IsDefaultVersion": i == 0, "Document": obj{"Version": "2012-10-17", "Statement": statement}})
+		}
+		return obj{"PolicyName": name, "Arn": local(name), "Path": "/shop/", "DefaultVersionId": "v1", "PolicyVersionList": list}
+	}
+	member := func(name, profile string, bounded bool, inline any, attached ...string) obj {
+		managed := list{}
+		for _, arn := range attached {
+			managed = append(managed, obj{"PolicyName": arn[strings.LastIndex(arn, "/")+1:], "PolicyArn": arn})
+		}
+		r := obj{"Path": "/shop/", "RoleName": name, "RoleId": "AROAEXAMPLEEXAMPLE000", "Arn": role(name), "CreateDate": stamp(-200), "AssumeRolePolicyDocument": obj{"Statement": Secret},
+			"RolePolicyList": list{}, "AttachedManagedPolicies": managed, "InstanceProfileList": list{}, "Tags": tags(name), "RoleLastUsed": obj{"LastUsedDate": stamp(290), "Region": a.Region}}
+		if inline != nil {
+			r["RolePolicyList"] = list{obj{"PolicyName": Secret, "PolicyDocument": obj{"Version": "2012-10-17", "Statement": inline}}}
+		}
+		if profile != "" {
+			r["InstanceProfileList"] = list{obj{"InstanceProfileName": profile, "Arn": "arn:aws:iam::" + a.ID + ":instance-profile/" + profile, "Roles": list{}}}
+		}
+		if bounded {
+			r["PermissionsBoundary"] = obj{"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": local("limit")}
+		}
+		return r
+	}
+	return obj{"UserDetailList": list{}, "GroupDetailList": list{},
+		"RoleDetailList": list{
+			member("bastion-admin", "bastion", false, nil, "arn:aws:iam::aws:policy/AdministratorAccess"),
+			member("checkout", "app", true, nil, local("everything"), local("queues")),
+			member("thumbnails", "", false, list{some, all}),
+			member("receipts", "", false, list{some, guarded}, local("was-everything")),
+			member("platform", "", false, nil, "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"),
+		},
+		"Policies": list{policy("everything", all), policy("queues", list{some}), policy("was-everything", list{some}, all), policy("limit", some)}}
 }
 
 // sharedWith answers for a snapshot shared with one account and for one shared

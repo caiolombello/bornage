@@ -22,6 +22,9 @@ type Field struct {
 	// Arg takes the value from this argument of the call instead of the
 	// answer, for an API that does not repeat what it was asked about.
 	Arg string
+	// Among is a JMESPath over the whole answer to a list of strings. Only
+	// the values of the field that are also in that list are kept.
+	Among string
 }
 
 // Step lists the values that the next call takes as an argument, for an API
@@ -63,9 +66,19 @@ type Op struct {
 	// configured. The item is then returned without values.
 	Unset bool
 	// OnRequest keeps an operation out of a snapshot that names no
-	// operations: one call per bucket, function, snapshot or target group, or
-	// facts about AWS and not about the account.
+	// operations: one call per bucket, function, snapshot or target group,
+	// facts about AWS and not about the account, or an optional permission.
 	OnRequest bool
+	// Optional marks an operation that needs a permission most readers can do
+	// without. The generated policy leaves it out unless asked, and commands
+	// that combine reads work without it and say so.
+	Optional bool
+	// Global marks a service without Regions. AWS counts its requests as made
+	// to one fixed Region, so a condition on the Region would deny them.
+	Global bool
+	// More is the JMESPath that tells whether items are left, for an API that
+	// the AWS CLI does not page.
+	More string
 	// Extends marks items that add references to a node of another type with
 	// the same key, instead of being nodes themselves.
 	Extends string
@@ -178,6 +191,11 @@ func openPorts(match string) string {
 	}, ",") + "][] | [?@]"
 }
 
+// allowsAll finds the statements that allow every action on every resource
+// without a condition, in a list of policy documents. IAM accepts one value or a list
+// for each part.
+const allowsAll = ".Statement[] | [?Effect=='Allow' && !Condition && (contains([Action][],'*') || contains([Action][],'*:*')) && contains([Resource][],'*')]"
+
 func name() Field {
 	return Field{Name: "name", Path: nameTag, SQL: "tags ->> 'Name'", Kind: Text}
 }
@@ -220,6 +238,7 @@ var Ops = []Op{
 			{Name: "image_id", Path: "ImageId", SQL: "image_id", Kind: ID},
 			{Name: "placement_availability_zone", Path: "Placement.AvailabilityZone", SQL: "placement_availability_zone", Kind: Slug},
 			{Name: "private_ip_address", Path: "PrivateIpAddress", SQL: "host(private_ip_address)", Kind: IP},
+			{Name: "state_changed_at", Path: "StateTransitionReason", Kind: ReasonTime},
 			{Name: "iam_instance_profile_arn", Path: "IamInstanceProfile.Arn", SQL: "iam_instance_profile_arn", Kind: ARN},
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Ref: "subnet"},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
@@ -521,6 +540,9 @@ var Ops = []Op{
 			{Name: "class", Path: "DBInstanceClass", SQL: "class", Kind: Slug, Default: true},
 			{Name: "multi_az", Path: "MultiAZ", SQL: "multi_az", Kind: Bool},
 			{Name: "port", Path: "Endpoint.Port", SQL: "endpoint_port", Kind: Number},
+			{Name: "allocated_storage", Path: "AllocatedStorage", SQL: "allocated_storage", Kind: Number},
+			{Name: "storage_type", Path: "StorageType", SQL: "storage_type", Kind: Slug},
+			{Name: "db_cluster_identifier", Path: "DBClusterIdentifier", SQL: "db_cluster_identifier", Kind: Slug},
 			{Name: "publicly_accessible", Path: "PubliclyAccessible", SQL: "publicly_accessible", Kind: Bool},
 			{Name: "storage_encrypted", Path: "StorageEncrypted", SQL: "storage_encrypted", Kind: Bool},
 			{Name: "deletion_protection", Path: "DeletionProtection", SQL: "deletion_protection", Kind: Bool},
@@ -626,6 +648,7 @@ var Ops = []Op{
 			{Name: "endpoint_open_to_world", Path: "resourcesVpcConfig.endpointPublicAccess&&(contains(not_null(resourcesVpcConfig.publicAccessCidrs,`[]`),'0.0.0.0/0')||contains(not_null(resourcesVpcConfig.publicAccessCidrs,`[]`),'::/0'))", Kind: Bool, Default: true},
 			{Name: "endpoint_private_access", Path: "resourcesVpcConfig.endpointPrivateAccess", Kind: Bool},
 			{Name: "created_at", Path: "createdAt", Kind: Time},
+			{Name: "role_name", Path: "roleArn", Kind: IAMName, Ref: "role"},
 			{Name: "vpc_id", Path: "resourcesVpcConfig.vpcId", Kind: ID, Ref: "vpc"},
 			{Name: "subnet_ids", Path: "resourcesVpcConfig.subnetIds[]", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "security_group_ids", Path: "[resourcesVpcConfig.securityGroupIds,[resourcesVpcConfig.clusterSecurityGroupId]][] | [?@]", Kind: ID, List: true, Ref: "security_group"},
@@ -649,6 +672,7 @@ var Ops = []Op{
 			{Name: "instance_types", Path: "instanceTypes[]", Kind: Slug, List: true},
 			{Name: "created_at", Path: "createdAt", Kind: Time},
 			{Name: "cluster_name", Path: "clusterName", Kind: Slug, Ref: "eks_cluster"},
+			{Name: "role_name", Path: "nodeRole", Kind: IAMName, Ref: "role"},
 			{Name: "subnet_ids", Path: "subnets[]", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "auto_scaling_group_names", Path: "resources.autoScalingGroups[].name", Kind: Text, List: true, Ref: "auto_scaling_group"},
 		},
@@ -761,6 +785,7 @@ var Ops = []Op{
 			{Name: "package_type", Path: "PackageType", SQL: "package_type", Kind: Slug},
 			{Name: "memory_size", Path: "MemorySize", SQL: "memory_size", Kind: Number},
 			{Name: "timeout", Path: "Timeout", SQL: "timeout::int", Kind: Number},
+			{Name: "role_name", Path: "Role", Kind: IAMName, Ref: "role"},
 			{Name: "vpc_id", Path: "VpcConfig.VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
 			{Name: "subnet_ids", Path: "VpcConfig.SubnetIds[]", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "security_group_ids", Path: "VpcConfig.SecurityGroupIds[]", Kind: ID, List: true, Ref: "security_group"},
@@ -779,6 +804,41 @@ var Ops = []Op{
 			{Name: "metric_name", Path: "MetricName", SQL: "metric_name", Kind: Text, Default: true},
 			{Name: "state_updated_timestamp", Path: "StateUpdatedTimestamp", SQL: "state_updated_timestamp", Kind: Time, Volatile: true},
 			{Name: "actions_enabled", Path: "ActionsEnabled", SQL: "actions_enabled", Kind: Bool},
+		},
+	},
+	{
+		// The answer holds the text of every policy. Only names leave, and
+		// whether a policy allows everything. AWS managed policies would add
+		// ten seconds, so the one that allows everything is named here.
+		Service: "iam", Command: "get-account-authorization-details", Node: "role", PageSize: 1000, Items: "RoleDetailList",
+		Extra: []string{"--filter", "Role", "LocalManagedPolicy"}, Owner: "Arn",
+		Action: "iam:GetAccountAuthorizationDetails", OnRequest: true, Optional: true, Global: true,
+		Fields: []Field{
+			{Name: "role_name", Path: "Arn", Kind: IAMName, Default: true},
+			{Name: "policy_names", Path: "AttachedManagedPolicies[].PolicyArn", Kind: IAMName, List: true, Default: true},
+			{Name: "full_access_policies", Path: "AttachedManagedPolicies[].PolicyArn", Kind: IAMName, List: true, Default: true,
+				Among: "[Policies[?length(PolicyVersionList[?IsDefaultVersion].Document" + allowsAll + ")>`0`].Arn, " +
+					"`[\"arn:aws:iam::aws:policy/AdministratorAccess\",\"arn:aws-cn:iam::aws:policy/AdministratorAccess\",\"arn:aws-us-gov:iam::aws:policy/AdministratorAccess\"]`][]"},
+			{Name: "full_access_inline", Path: "length(not_null(RolePolicyList,`[]`)[].PolicyDocument" + allowsAll + ")>`0`", Kind: Bool, Default: true},
+			{Name: "permissions_boundary", Path: "PermissionsBoundary!=`null`", Kind: Bool, Default: true},
+			{Name: "last_used", Path: "RoleLastUsed.LastUsedDate", Kind: Time, Default: true, Volatile: true},
+			{Name: "create_date", Path: "CreateDate", Kind: Time},
+			{Name: "instance_profile_arns", Path: "InstanceProfileList[].Arn", Kind: ARN, List: true},
+		},
+	},
+	{
+		// AWS judges the use from metrics, once a day. The saving is an
+		// estimate at list price. The AWS CLI does not page this one.
+		Service: "compute-optimizer", Command: "get-idle-recommendations", Node: "idle_resource", Items: "idleRecommendations",
+		Extra: []string{"--max-results", "100"}, Owner: "accountId", Unpaged: true, More: "nextToken!=`null`",
+		Action: "compute-optimizer:GetIdleRecommendations", OnRequest: true, Optional: true,
+		Fields: []Field{
+			{Name: "resource_arn", Path: "resourceArn", Kind: ARN, Default: true},
+			{Name: "resource_type", Path: "resourceType", Kind: Slug, Default: true},
+			{Name: "finding", Path: "finding", Kind: Slug, Default: true},
+			{Name: "look_back_days", Path: "lookBackPeriodInDays", Kind: Amount, Default: true},
+			{Name: "monthly_savings_usd", Path: "savingsOpportunity.[estimatedMonthlySavings][] | [?currency=='USD'].value | [0]", Kind: Amount, Default: true, Volatile: true},
+			{Name: "refreshed_at", Path: "lastRefreshTimestamp", Kind: Time, Volatile: true},
 		},
 	},
 }

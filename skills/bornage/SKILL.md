@@ -12,9 +12,10 @@ If you were given a target, read only that one and start with the question. Othe
 - How many: `bornage aws -t TARGET ec2 describe-instances --count-by instance_state`
 - Which: `bornage aws -t TARGET ec2 describe-volumes --where 'state!=in-use' --fields size,create_time`
 - What uses it, and how it reaches the internet: `bornage trace -t TARGET sg-0123456789abcdef0`. Add `--depth 1` for direct users, `--type instance` for all of one type
-- What is unused: `bornage unused -t TARGET`, or name types: `bornage unused -t TARGET volume elastic_ip`. `monthly_usd` is the list price, per record and in total
+- What is unused: `bornage unused -t TARGET`, or name types: `bornage unused -t TARGET volume elastic_ip`. `monthly_usd` is the list price, per record and in total. Includes `stopped_instance`, `stopped_database` and `idle`
 - What expires or loses support: `bornage expiring -t TARGET --within 180`, or name types: `bornage expiring -t TARGET eks_cluster function`
-- What is public or open to the internet: `bornage exposed -t TARGET`, or name types: `bornage exposed -t TARGET bucket security_group`. What became public: `--save monday.json`, later `--since monday.json`
+- What is public or open to the internet: `bornage exposed -t TARGET`, or name types: `bornage exposed -t TARGET bucket security_group`. What became public: `--save monday.json`, later `--since monday.json`. `role` and `role_access` show what the IAM role of an instance or function allows
+- What runs with an IAM role: `bornage trace -t TARGET role/NAME --depth 1`
 - Weak settings: `bornage aws -t TARGET ec2 describe-instances --where 'imds_v1=true'`, `ec2 describe-volumes --where 'encrypted=false'`, and for images from a publisher AWS does not name `ec2 describe-instance-image-metadata --where 'image_public=true' --where 'image_owner_alias='`
 - What changed: `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET`
 
@@ -36,6 +37,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `s3control` get-public-access-block
 - `accessanalyzer` list-analyzers, list-findings
 - `cloudwatch` describe-alarms
+- `iam` get-account-authorization-details, `compute-optimizer` get-idle-recommendations: optional, the operator may not allow them
 
 ## Read the report
 
@@ -46,7 +48,9 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `to_internet` shows a default route, not whether traffic is allowed.
 - `unused` cannot see launch templates or other accounts. `not_checked` lists types it could not judge.
 - `exposed` shows configuration, which can be intended. Types in `not_checked` are unknown, so never call them safe. A `security_group` record is an open rule with no public address found behind it.
-- `monthly_usd` leaves out IOPS, traffic and discounts, and is null when the price is not known. Call it an estimate.
+- `role_access` is `full`, `full_within_boundary` or `not_full`. `not_full` can still be a lot, and null means not known. Never call either safe.
+- `monthly_usd` leaves out IOPS, traffic and discounts, and is null when the price is not known. Call it an estimate. The total leaves out `idle`, which has its own sum in `note`.
+- A `note` about optional reads is not an error. Say what was not read.
 - `change: maybe_new` means the earlier run could not judge that type, so it may not be new.
 - `[withheld]` replaces a name with unusual characters. The resource exists.
 

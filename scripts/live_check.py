@@ -17,7 +17,9 @@ import jmespath
 BORNAGE = os.environ.get("BORNAGE", "bornage")
 ELB = re.compile(r".*:(?:loadbalancer/[a-z]+|targetgroup)/([^/]+)/")
 ARN_NAME = re.compile(r"arn:[^/]*:(?:cluster|service|nodegroup)/([^/]+(?:/[^/]+)?)(?:/[0-9a-f-]+)?|arn:[^/]*:function:([^:]+)(?::[^:]+)?")
-KINDS = {"Time": 5, "ELBName": 11, "ARNName": 12}  # catalog.Kind
+IAM_NAME = re.compile(r"arn:aws[a-z-]*:iam::[0-9a-z]*:(?:role|policy)/(?:.*/)?([^/]+)")
+REASON = re.compile(r"\((\S+) (\S+) GMT\)$")
+KINDS = {"Time": 5, "ELBName": 11, "ARNName": 12, "IAMName": 13, "ReasonTime": 14, "Amount": 15}  # catalog.Kind
 
 
 def run(*args, unset=False):
@@ -40,6 +42,13 @@ def normal(field, value):
         return ELB.match(value)[1]
     if field["Kind"] == KINDS["ARNName"]:
         return next(filter(None, ARN_NAME.fullmatch(value).groups()))
+    if field["Kind"] == KINDS["IAMName"]:
+        return IAM_NAME.fullmatch(value)[1]
+    if field["Kind"] == KINDS["ReasonTime"]:
+        found = REASON.search(value)
+        return found and f"{found[1]}T{found[2]}Z"
+    if field["Kind"] == KINDS["Amount"]:
+        return round(value, 2)
     return value
 
 
@@ -58,11 +67,14 @@ def read(target, op):
         raw = run(*base, op["Command"], *call, unset=op["Unset"])
         for group in raw[op["Group"]] if op["Group"] else [raw]:
             for item in jmespath.search(op["Items"], group) or []:
-                yield item, call
+                yield item, call, raw
 
 
 def expected(field, found):
-    item, call = found
+    item, call, raw = found
+    if field["Among"]:
+        among = jmespath.search(field["Among"], raw)
+        return normal(field, [v for v in jmespath.search(field["Path"], item) or [] if v in among])
     return normal(field, call[call.index(field["Arg"]) + 1] if field["Arg"] else jmespath.search(field["Path"], item or {}))
 
 

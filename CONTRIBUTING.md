@@ -19,6 +19,8 @@ Tests run against synthetic data. Never commit real account IDs, names or output
 3. Run the new operation against a real account if you have one. [sandbox](sandbox/README.md) and `scripts/live_check.py` help.
 4. Check it against upstream: `pip install botocore==1.45.7`, then `python3 scripts/check_upstream.py`.
 
+A test fails when the policy completes a privilege escalation path in `internal/catalog/testdata`, or shares a new action with one. If an operation needs a sensitive permission that most readers can do without, mark it `Optional`.
+
 Explain in the pull request why each field is safe to show.
 
 ## Change dependencies or the logo

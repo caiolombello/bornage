@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 2026-12-23
+
+- `exposed` shows the IAM role of open instances, functions and load balancer targets, and in `role_access` whether it allows everything. `--since` lists a role that gained or lost that
+- `trace` leads from an instance, function, EKS cluster or node group to its role and back
+- `unused` lists stopped instances with the price of their volumes and Elastic IPs, stopped databases with the price of their storage, and what AWS Compute Optimizer calls idle
+- Two more operations: IAM roles, without the text of any policy, and idle recommendations. Their two permissions are [optional](docs/adr/0009-roles-stopped-and-idle.md): commands work without them and say what is missing. `bornage policy --optional` prints them
+- You do not need to apply `bornage policy` again: without `--optional` it prints the same as in 0.6.0
+- Instances report `state_changed_at`. Databases report `allocated_storage`, `storage_type` and `db_cluster_identifier`. Functions, EKS clusters and node groups report `role_name`
+- New error code `not_enabled` for a service the account has not turned on
+- A test checks that the policy completes none of the 93 AWS privilege escalation paths on [Pathfinding.cloud](https://pathfinding.cloud)
+
 ## 0.6.0 2026-12-23
 
 - `bornage exposed --save FILE` keeps what it found, and `--since FILE` lists what is new, changed or gone since then

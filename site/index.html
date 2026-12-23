@@ -94,10 +94,10 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
   <h2>Limits it holds</h2>
   <p class="intro">A dedicated read-only IAM role is still your main control. bornage prints the policy for it with <code>bornage policy</code>.</p>
   <ul class="rules">
-    <li><strong>Forty-one operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and their listeners, scaling groups, databases, certificates, functions, ECS, EKS, buckets, snapshots, images and metric alarms. Nothing else runs.</li>
+    <li><strong>Forty-three operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and their listeners, scaling groups, databases, certificates, functions, ECS, EKS, buckets, snapshots, images, IAM roles and metric alarms. Nothing else runs.</li>
     <li><strong>Declared fields only.</strong> Lambda environment variables, free-text descriptions and every tag except Name are dropped before bornage sees them.</li>
     <li><strong>No passthrough.</strong> Profiles, endpoints and AWS flags cannot be set from the command line. SQL is parsed and written again.</li>
-    <li><strong>Doubt stays visible.</strong> The unused command lists what nothing uses and its list price, the exposed command what is open to the internet, and the expiring command what ends soon. All three name the types they could not judge.</li>
+    <li><strong>Doubt stays visible.</strong> The unused command lists what nothing uses and its price, the exposed command what is open to the internet and with which role, and the expiring command what ends soon. All three name the types they could not judge.</li>
     <li><strong>No default account.</strong> There is no wildcard and no “all”. A target you did not name is not read.</li>
     <li><strong>Optional audit log.</strong> One local line per run, with scope and outcome. If it cannot be written, nothing runs.</li>
   </ul>

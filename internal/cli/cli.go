@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -308,6 +309,10 @@ Reads the network, compute and database inventory of one target and follows
 IDs in both directions. Each edge names the field that proves it. An absent
 edge is not proof of no dependency: only catalog fields are followed.
 
+Instances, functions and EKS lead to their IAM role. From the role back to an
+instance needs an optional permission, see "bornage policy --help". A role
+with the name of something else is only found as role/NAME.
+
 "to_internet" comes first: subnet, route table, gateway and public address of
 each IPv4 default route. It shows the route, not whether traffic is allowed.
 At most 20 records per type are listed. Use --type to list all of one type.`,
@@ -337,6 +342,9 @@ func (a *app) unusedCmd() *cobra.Command {
 		Long: `List resources that nothing in the inventory uses.
 
   volume, elastic_ip   not attached or associated
+  stopped_instance     its volumes and Elastic IPs still cost money
+  stopped_database     its storage still does, and AWS starts it again after
+                       7 days
   nat_gateway          no route table uses it
   load_balancer        no listener
   target_group         no load balancer, Auto Scaling group or ECS service
@@ -345,6 +353,9 @@ func (a *app) unusedCmd() *cobra.Command {
   certificate          AWS reports it as not in use
   security_group       no resource or other group refers to it. Default groups
                        are left out, because AWS does not let you delete them
+  idle                 AWS Compute Optimizer saw next to no use. It needs an
+                       optional permission, see "bornage policy --help", and
+                       its estimate is not part of the total
 
 It does not see launch templates, other accounts or other Regions, so check
 before you delete. A type is listed under "not_checked" when a read it depends
@@ -391,6 +402,12 @@ func (a *app) exposedCmd() *cobra.Command {
                        topics, keys, secrets, repositories and more
   security_group       open to every address, but no public address was found
                        behind it
+
+role and role_access tell what someone gets who takes over an instance or a
+function: "full" allows every action on every resource, "full_within_boundary"
+the same inside a permissions boundary, and "not_full" can still be a lot.
+Empty means not known. It needs an optional permission, see "bornage policy
+--help".
 
 It describes configuration. It sends nothing to the resources, and it does not
 check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
@@ -680,25 +697,28 @@ the AWS CLI for the selected targets and confirms account and role.`,
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace, exposed, expiring := false, false, false
+	trace, exposed, expiring, optional := false, false, false, false
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
 operations, for trace and unused, for exposed, or for expiring. With targets
 selected it is limited to their Regions.
+Two reads are left out unless --optional or --operation names them, because
+everything else works without them: what IAM roles allow, for trace and exposed,
+and what AWS Compute Optimizer calls idle, for unused.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
   bornage policy --trace`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			var ops []*catalog.Op
+			var ops, named []*catalog.Op
 			for _, name := range operations {
 				op := catalog.Find(name)
 				if op == nil {
 					return engine.ErrOperation
 				}
-				ops = append(ops, op)
+				named = append(named, op)
 			}
 			if trace {
 				ops = append(ops, engine.TraceOperations()...)
@@ -709,11 +729,12 @@ Nothing is sent to AWS.`,
 			if expiring {
 				ops = append(ops, engine.ExpiringOperations()...)
 			}
-			if len(ops) == 0 {
+			if len(ops)+len(named) == 0 {
 				for i := range catalog.Ops {
 					ops = append(ops, &catalog.Ops[i])
 				}
 			}
+			ops = append(slices.DeleteFunc(ops, func(op *catalog.Op) bool { return op.Optional && !optional }), named...)
 			var regions []string
 			if len(a.targets)+len(a.groups) > 0 {
 				cfg, err := config.Load(config.Path())
@@ -740,6 +761,7 @@ Nothing is sent to AWS.`,
 	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
 	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
+	f.BoolVar(&optional, "optional", false, "also allow the optional reads among those")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
 	return cmd

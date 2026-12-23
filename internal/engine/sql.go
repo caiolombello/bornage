@@ -100,7 +100,7 @@ func scopedSQL(t config.Target, r read) string {
 	where := []string{"account_id = '" + t.Account + "'", "region = '" + t.Region + "'"}
 	for _, c := range r.where {
 		literal := c.text
-		if c.field.Kind != catalog.Number && c.field.Kind != catalog.Bool {
+		if !c.field.IsNumber() && c.field.Kind != catalog.Bool {
 			literal = "'" + literal + "'"
 		}
 		where = append(where, c.field.SQL+" = "+literal)

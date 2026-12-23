@@ -64,7 +64,7 @@ The macOS binaries are not notarized, so macOS may block one downloaded with a b
 You need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and a named profile that assumes a role. IAM users and root are refused. [Steampipe](https://steampipe.io) with its [AWS plugin](https://hub.steampipe.io/plugins/turbot/aws) is only needed for SQL.
 
 1. [Install bornage](#install)
-2. Create a role for bornage. `bornage policy` prints the least-privilege policy.
+2. Create a role for bornage. `bornage policy` prints the least-privilege policy. With `--optional` it also allows two reads that [commands can do without](docs/adr/0009-roles-stopped-and-idle.md): what IAM roles allow, and what AWS Compute Optimizer calls idle.
 3. Run `bornage config init`, then edit `~/.config/bornage/config.json`. See [config.example.json](config.example.json).
 4. Sign in with your usual command, such as `aws sso login`. bornage never signs in for you.
 5. Run `bornage doctor --live -t NAME` to confirm the account and role.
@@ -89,15 +89,15 @@ Two optional top-level keys: `groups` names lists of targets for `--group`, and 
 | `bornage aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
 | `bornage query SQL` | Read through Steampipe with a small SELECT grammar |
 | `bornage trace ID` | Follow references from one resource, in both directions, and its route to the internet |
-| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses, with their monthly list price |
-| `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. `--since` lists what changed |
+| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses, stopped instances and databases, and idle resources, with their monthly price |
+| `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. Shows what the role of an instance or function allows. `--since` lists what changed |
 | `bornage expiring [TYPE]...` | List certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
 | `bornage target list` | List configured targets |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
-| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, or `expiring` |
+| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, or `expiring`. `--optional` adds two reads |
 | `bornage mcp` | Serve the selected targets to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
 | `bornage config init` | Write a starter config |
@@ -143,9 +143,11 @@ Filters take `=`, `!=`, `<`, `>`, `<=` and `>=`. On a list, `=` means that it co
 
 `unused` judges only what bornage reads. It does not see launch templates, other accounts or other Regions, and it lists a type under `not_checked` when a read it needs did not finish. Check before you delete.
 
-`monthly_usd` is the AWS list price of the resource alone, without IOPS, throughput, traffic, discounts or tax. The prices ship with bornage, and the report says from which day. [What they leave out](docs/adr/0008-what-changes-ends-and-costs.md).
+`monthly_usd` is the AWS list price of the resource alone, without IOPS, throughput, traffic, discounts or tax. For a stopped instance it covers the volumes and Elastic IPs, for a stopped database the storage. For `idle` it is the estimate of AWS Compute Optimizer, which the total leaves out. The prices ship with bornage, and the report says from which day. [What they leave out](docs/adr/0008-what-changes-ends-and-costs.md).
 
 `exposed` describes configuration, which can be intended. It is not a compliance scan: for severities and standards use [Prowler or Powerpipe](docs/adr/0007-exposed.md). A type under `not_checked` is unknown, not safe. Queues, topics, keys and other policies are covered when the account has an [IAM Access Analyzer](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-getting-started.html) in that Region.
+
+`role_access` tells what someone gets who takes over an open instance or function. `full` allows every action on every resource. `not_full` can still be a lot, and empty means not known. [How it is decided](docs/adr/0009-roles-stopped-and-idle.md).
 
 A snapshot, like the file from `exposed --save`, is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
 
@@ -187,7 +189,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
 [Apache-2.0](LICENSE). Not affiliated with Amazon Web Services or Turbot.
