@@ -446,7 +446,10 @@ func imageNotes(images []*usedImage, in Vulnerable, scanner string) string {
 		notes = append(notes, fmt.Sprintf("%d of %d images were not verified (%s). That does not mean they have no vulnerabilities.", n, len(images), strings.Join(reasons, ", ")))
 		if !in.Scan {
 			notes = append(notes, "Trivy on this machine can examine them, with --scan or scan: true. It downloads the images and installs nothing in the cluster.")
-		} else if why["deadline_or_cancelled"] > 0 {
+		} else if why["scan_old"] > 0 {
+			notes = append(notes, fmt.Sprintf("An examination older than %d days proves nothing, and neither does one with such an old database.", staleDays))
+		}
+		if in.Scan && why["deadline_or_cancelled"] > 0 {
 			notes = append(notes, "Run it again to go on. What was examined is remembered by Trivy.")
 		}
 	}

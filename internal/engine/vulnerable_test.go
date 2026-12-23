@@ -84,7 +84,7 @@ func TestVulnerable(t *testing.T) {
 	busybox := "docker.io/library/busybox not_verified - - - - - trivy tag image_not_found [pod/shop/debug]"
 	res = ask("platform", Vulnerable{Scan: true})
 	same(t, lines(res, show...), web, deployer, agent, busybox, reportJob, redis, cart)
-	if !strings.Contains(res.Note, "Trivy 0.77.0 used its database of "+fixture.Scanned) || strings.Contains(res.Note, "--scan") || !slices.Equal(res.NotChecked, []string{"kube_image"}) {
+	if !strings.Contains(res.Note, "Trivy 0.77.0 used its database of 20") || strings.Contains(res.Note, "--scan") || !slices.Equal(res.NotChecked, []string{"kube_image"}) {
 		t.Error(res.Note, res.NotChecked)
 	}
 
@@ -375,10 +375,14 @@ func TestRegistryFindings(t *testing.T) {
 func TestLocalScan(t *testing.T) {
 	const good = `{"Version":"0.77.0","VulnerabilityDB":{"UpdatedAt":"2026-10-05T06:00:00Z"}}`
 	k := kubernetes{"nodes": oneNode, "pods": runs("p", "n", "r.example/a:1", "r.example/a@"+digestA)}
+	old := strings.Replace(good, "2026-10-05", "2026-09-05", 1)
 	hole := `{"Metadata":{"OS":{"Family":"debian","EOSL":true}},"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-1","PkgName":"a","InstalledVersion":"1","FixedVersion":"2","Severity":"HIGH"}]}]}`
 	for name, c := range map[string]struct{ version, download, scan, all, source, want string }{
 		"vulnerable":        {good, "", hole, "", "", "vulnerable 1 1 trivy digest -"},
 		"clean":             {good, "", `{"Results":[{}]}`, `{"Results":[{"Packages":[{"Name":"a"}]}]}`, "", "none_known 0 0 trivy digest -"},
+		"clean, long ago":   {old, "!registry_unreachable", `{}`, `{"Results":[{"Packages":[{}]}]}`, "", "not_verified - - trivy digest scan_old"},
+		"found, long ago":   {old, "!registry_unreachable", hole, "", "", "vulnerable 1 1 trivy digest -"},
+		"broken off":        {good, "", strings.Replace(hole, `{"Metadata"`, `{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-9"}]}],"Metadata":7,"x"`, 1), "", "", "not_verified - - trivy digest invalid_response"},
 		"nothing inside":    {good, "", `{}`, `{"Results":[]}`, "", "not_verified - - trivy digest nothing_recognized"},
 		"empty list":        {good, "", `{}`, `{"Results":[{"Packages":[]}]}`, "", "not_verified - - trivy digest nothing_recognized"},
 		"unsupported":       {good, "", `{}`, `{"Metadata":{"OS":{"EOSL":true}},"Results":[{"Packages":[{}]}]}`, "", "not_verified - - trivy digest os_ended"},
@@ -405,7 +409,7 @@ func TestLocalScan(t *testing.T) {
 				if c.scan == "" {
 					t.Errorf("%s: scanned", name)
 				}
-				if !slices.Contains(a, "--ignorefile=") || !slices.Contains(a, "--config=") || !slices.Contains(a, "--platform=linux/amd64") || !slices.Equal(a[len(a)-2:], []string{"--", "r.example/a@" + digestA}) {
+				if !slices.Contains(a, "--platform=linux/amd64") || !slices.Equal(a[len(a)-2:], []string{"--", "r.example/a@" + digestA}) {
 					t.Errorf("%s: %q", name, a)
 				}
 				if slices.Contains(a, "--list-all-pkgs=true") {
@@ -429,9 +433,31 @@ func TestLocalScan(t *testing.T) {
 		if got != c.source {
 			t.Error(name, got)
 		}
-		if strings.Contains(res.Note, "could not be downloaded") != (name == "database is older") {
+		if strings.Contains(res.Note, "could not be downloaded") != (c.download != "" && c.source == "") {
 			t.Error(name, res.Note)
 		}
+	}
+	// Two clusters, and Trivy lets one process use its cache.
+	inside, busy := k.run(t, nil), make(chan struct{}, 1)
+	e := setupOn(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
+		if tool == "kubectl" || slices.Contains(a, "sts") {
+			return inside(ctx, tool, a...)
+		}
+		select {
+		case busy <- struct{}{}:
+		default:
+			t.Error("two scans at once")
+			return nil, "scanner_busy"
+		}
+		time.Sleep(5 * time.Millisecond)
+		<-busy
+		if a[0] == "version" {
+			return []byte(good), ""
+		}
+		return []byte(hole), ""
+	})
+	if rep, err := e.Vulnerable(t.Context(), clusters(t, e, "plain", "platform"), Vulnerable{Scan: true}); err != nil || lines(rep.Results[1], "status")[0] != vulnerable {
+		t.Error(err, rep.Results)
 	}
 	// A name that is not one never becomes an argument.
 	odd := kubernetes{"nodes": oneNode, "pods": runs("p", "n", "--privileged", "")}
@@ -458,7 +484,7 @@ func TestScannerProfile(t *testing.T) {
 	t.Setenv("AWS_PROFILE", "lab")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", fixture.Secret)
 	args := func(image string) []string {
-		return []string{"image", "--ignorefile=", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update", "--list-all-pkgs=false", "--config=", "--quiet", "--skip-version-check", "--disable-telemetry", "--platform=linux/arm64", "--", image}
+		return []string{"image", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update", "--list-all-pkgs=false", "--quiet", "--skip-version-check", "--disable-telemetry", "--platform=linux/arm64", "--", image}
 	}
 	for _, c := range []struct {
 		ctx         context.Context
@@ -482,6 +508,35 @@ func TestScannerProfile(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "relative")
 	if env := scannerEnv(t.Context()); len(env) != 3 {
 		t.Error(env)
+	}
+}
+
+// The profile of a target opens its own registry, and no other one.
+func TestScanSignsInToTheTarget(t *testing.T) {
+	const other = "222222222222.dkr.ecr.us-east-1.amazonaws.com/app"
+	image := func(name, repository string) string { return runs(name, "n", repository+":1", repository+"@"+digestA) }
+	k := kubernetes{"nodes": oneNode, "pods": strings.Join([]string{image("a", fixture.Registry+"/app"), image("b", other), image("c", strings.Replace(fixture.Registry, "us-east-1", "sa-east-1", 1)+"/app"), image("d", "r.example/app")}, ",")}
+	for cluster, want := range map[string]int{"platform": 1, "plain": 0} {
+		inside, signed := k.run(t, estate{}), 0
+		e := setupOn(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
+			switch {
+			case tool == "kubectl" || slices.Contains(a, "sts"):
+				return inside(ctx, tool, a...)
+			case tool == "aws":
+				return nil, "access_denied"
+			case a[0] == "version":
+				return []byte(`{"Version":"0.77.0","VulnerabilityDB":{"UpdatedAt":"2026-10-05T06:00:00Z"}}`), ""
+			}
+			if slices.ContainsFunc(scannerEnv(ctx), func(s string) bool { return strings.HasPrefix(s, "AWS_PROFILE=") }) {
+				if signed++; a[len(a)-1] != fixture.Registry+"/app@"+digestA {
+					t.Error(cluster, "signed in for", a[len(a)-1])
+				}
+			}
+			return nil, "registry_denied"
+		})
+		if _, err := e.Vulnerable(t.Context(), clusters(t, e, cluster), Vulnerable{Scan: true}); err != nil || signed != want {
+			t.Error(cluster, err, signed)
+		}
 	}
 }
 

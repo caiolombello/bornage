@@ -237,7 +237,8 @@ var reports = Op{
 		{Name: "scanner_version", Kind: Label},
 		{Name: "scanned_at", Kind: Time, Default: true},
 	},
-	// One report can hold more than a megabyte.
+	// By default etcd takes objects of up to 1.5 MiB, so twenty stay below the
+	// limit of 32 MiB for one answer.
 	Kube: &KubeList{Group: "aquasecurity.github.io", Version: "v1alpha1", Resource: "vulnerabilityreports", Addon: true, Page: 20, rows: one(func(o operatorReport) map[string]any {
 		s := o.Report.Summary
 		return map[string]any{"name": o.Meta.id(), "namespace": o.Meta.Namespace, "image": o.image(), "critical": count(s.Critical), "high": count(s.High), "medium": count(s.Medium),

@@ -70,6 +70,9 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 		// The first is for kubectl 1.34 and later, the second for those before.
 		"KUBERC=off", "KUBECTL_KUBERC=false"}
 	if tool == "trivy" {
+		// It reads trivy.yaml and .trivyignore from the folder it starts in, and
+		// one left in the home would hide findings.
+		cmd.Dir = "/"
 		cmd.Env = append(cmd.Env, scannerEnv(ctx)...)
 	}
 	// Own process group, so cancellation also reaches credential helpers.

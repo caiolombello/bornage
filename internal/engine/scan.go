@@ -32,8 +32,7 @@ func (e *Engine) fromECR(ctx context.Context, s *kubeState, images []*usedImage)
 	}
 	var ask []*usedImage
 	for _, i := range images {
-		account, region, ok := i.ECR()
-		if ok && i.verdict.status() == notVerified && account == s.target.Account && region == s.target.Region && i.Digest != "" && repositoryPattern.MatchString(i.Path) {
+		if s.owns(i) && i.verdict.status() == notVerified && i.Digest != "" && repositoryPattern.MatchString(i.Path) {
 			ask = append(ask, i)
 		}
 	}
@@ -58,6 +57,13 @@ func (e *Engine) fromECR(ctx context.Context, s *kubeState, images []*usedImage)
 		}
 	})
 	return source, len(ask) > 0
+}
+
+// owns tells whether an image is in the private registry of the linked target.
+// Nothing else is read with the profile of that target.
+func (s *kubeState) owns(i *usedImage) bool {
+	account, region, ok := i.ECR()
+	return ok && s.target != nil && account == s.target.Account && region == s.target.Region
 }
 
 func (e *Engine) scannedInECR(ctx context.Context, t config.Target, i *usedImage) (verdict, string) {
@@ -183,10 +189,9 @@ func (e *Engine) onPlatform(ctx context.Context, t config.Target, i *usedImage) 
 // March 2026 that carried malware (GHSA-69fq-xp46-6x23).
 var oldestTrivy = [2]int{0, 72}
 
-// quiet keeps Trivy from reading files that hide findings, such as a
-// .trivyignore left in the home, and from calling anyone but the registries
-// and the source of its database.
-var quiet = []string{"--config=", "--quiet", "--skip-version-check", "--disable-telemetry"}
+// quiet keeps Trivy from calling anyone but the registries and the source of
+// its database.
+var quiet = []string{"--quiet", "--skip-version-check", "--disable-telemetry"}
 
 type trivyVersion struct {
 	Version  string
@@ -196,7 +201,7 @@ type trivyVersion struct {
 }
 
 func (e *Engine) trivyVersion(ctx context.Context) (v trivyVersion, code string) {
-	data, code := e.start(ctx, "trivy", "version", "--config=", "--format", "json")
+	data, code := e.start(ctx, "trivy", "version", "--format", "json")
 	if code == "" && !decode(data, &v) {
 		code = "invalid_response"
 	}
@@ -232,12 +237,10 @@ func (e *Engine) fromTrivy(ctx context.Context, s *kubeState, images []*usedImag
 		if i.verdict.status() != notVerified || i.Path == "" {
 			continue
 		}
-		v := e.scan(ctx, s, i)
+		v := e.scan(ctx, s, i, at)
 		if v.why == "deadline_or_cancelled" {
 			source.Truncated = true
 		} else if v.known || len(v.found) > 0 {
-			// What counts is how new the database is, not the clock of the scan.
-			v.at = at
 			source.Observed++
 		}
 		i.verdict = v
@@ -277,16 +280,16 @@ type trivyResult struct {
 	}
 }
 
-func (e *Engine) scan(ctx context.Context, s *kubeState, i *usedImage) verdict {
+func (e *Engine) scan(ctx context.Context, s *kubeState, i *usedImage, at string) verdict {
 	v := verdict{source: "trivy", by: "digest", fixes: true}
 	if i.Digest == "" {
 		v.by = "tag"
 	}
-	if _, _, ok := i.ECR(); ok && s.target != nil {
+	if s.owns(i) {
 		ctx = withProfile(ctx, s.target.Profile)
 	}
 	look := func(packages bool) (trivyReport, string) {
-		args := append([]string{"image", "--ignorefile=", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update", "--list-all-pkgs=" + strconv.FormatBool(packages)}, quiet...)
+		args := append([]string{"image", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update", "--list-all-pkgs=" + strconv.FormatBool(packages)}, quiet...)
 		if i.platform != "" {
 			args = append(args, "--platform="+i.platform)
 		}
@@ -309,9 +312,10 @@ func (e *Engine) scan(ctx context.Context, s *kubeState, i *usedImage) verdict {
 		recognized = slices.ContainsFunc(r.Results, func(p trivyResult) bool { return len(p.Packages) > 0 })
 	}
 	if code != "" {
-		v.why = code
+		v.found, v.why = nil, code // an answer that broke off halfway counts for nothing
 		return v
 	}
-	v.ended = r.Metadata.OS.Ended
-	return v.clean(e, recognized, true)
+	// What counts is how new the database is, not the clock of the scan.
+	v.at, v.ended = at, r.Metadata.OS.Ended
+	return v.clean(e, recognized, false)
 }

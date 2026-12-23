@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jmespath/go-jmespath"
 
@@ -271,6 +272,9 @@ func kubectl(args []string) {
 // trivy answers for the synthetic registries. It refuses a call that could
 // read the settings of the user or sign in with a profile nobody named.
 func trivy(args []string) {
+	if dir, _ := os.Getwd(); dir != "/" {
+		fail(3, "a .trivyignore here would hide findings")
+	}
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(name, "TRIVY_") || strings.HasPrefix(name, "DOCKER_") || name == "AWS_SECRET_ACCESS_KEY" || strings.Contains(value, fixture.Secret) {
@@ -278,24 +282,24 @@ func trivy(args []string) {
 		}
 	}
 	switch {
-	case slices.Equal(args, []string{"version", "--config=", "--format", "json"}):
-		print(map[string]any{"Version": "0.77.0", "VulnerabilityDB": map[string]any{"Version": 2, "UpdatedAt": fixture.Scanned}})
+	case slices.Equal(args, []string{"version", "--format", "json"}):
+		print(map[string]any{"Version": "0.77.0", "VulnerabilityDB": map[string]any{"Version": 2, "UpdatedAt": time.Now().UTC()}})
 		return
-	case slices.Equal(args, []string{"image", "--download-db-only", "--config=", "--quiet", "--skip-version-check", "--disable-telemetry"}):
+	case slices.Equal(args, []string{"image", "--download-db-only", "--quiet", "--skip-version-check", "--disable-telemetry"}):
 		return
 	}
-	fixed := []string{"image", "--ignorefile=", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update"}
-	if len(args) != 14 || !slices.Equal(args[:6], fixed) || !slices.Equal(args[7:11], []string{"--config=", "--quiet", "--skip-version-check", "--disable-telemetry"}) || args[12] != "--" {
+	fixed := []string{"image", "--image-src=remote", "--scanners=vuln", "--format=json", "--skip-db-update"}
+	if len(args) != 12 || !slices.Equal(args[:5], fixed) || !slices.Equal(args[6:9], []string{"--quiet", "--skip-version-check", "--disable-telemetry"}) || args[10] != "--" {
 		fail(1, "Fatal error unexpected arguments")
 	}
-	private := strings.HasPrefix(args[13], fixture.Registry)
+	private := strings.HasPrefix(args[11], fixture.Registry)
 	if private && os.Getenv("AWS_PROFILE") == "" && os.Getenv("AWS_CONFIG_FILE") == os.DevNull {
 		fail(1, "FATAL Fatal error remote error: GET https://"+fixture.Secret+": unexpected status code 401 Unauthorized: Not Authorized")
 	}
 	if (os.Getenv("AWS_PROFILE") == "lab") != private || (os.Getenv("AWS_CONFIG_FILE") == os.DevNull) == private {
 		fail(1, "Fatal error signed in with the wrong profile")
 	}
-	data, message := fixture.Scan(args[13], strings.TrimPrefix(args[11], "--platform="), args[6] == "--list-all-pkgs=true")
+	data, message := fixture.Scan(args[11], strings.TrimPrefix(args[9], "--platform="), args[5] == "--list-all-pkgs=true")
 	if message != "" {
 		fail(1, "FATAL Fatal error "+message)
 	}
