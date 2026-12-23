@@ -49,7 +49,7 @@ var (
 var printable = []error{
 	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
-	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
+	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrWithin, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
 }
 
@@ -213,7 +213,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -444,6 +444,42 @@ not change the exit code, look at "matched".`,
 	return a.scopeFlags(cmd)
 }
 
+func (a *app) expiringCmd() *cobra.Command {
+	within := 90
+	cmd := &cobra.Command{
+		Use:   "expiring [TYPE]...",
+		Short: "List what ends soon or already ended, by date",
+		Long: `List what ends soon or already ended, by date.
+
+  certificate          in use, and close to its end. One that ACM renews by
+                       itself is listed in its last 30 days
+  eks_cluster, eks_nodegroup
+                       support for its Kubernetes version
+  db_cluster, db_instance
+                       support for its engine version
+  function             the runtime of a Lambda function
+
+What already ended is always listed, and so is extended support, because AWS
+charges for it. AWS publishes the dates of EKS and RDS through its API. Lambda
+dates come from its documentation and are part of this version of bornage.
+The note names versions without a known date. At most 20 records per type are
+listed. Name a type to list all of it.`,
+		Example: `  bornage expiring -t lab-east
+  bornage expiring -g sandbox --within 180 certificate function`,
+		ValidArgs: engine.ExpiringTypes(),
+		Args:      cobra.ArbitraryArgs, // the engine names the valid types
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Expiring(cmd.Context(), targets, args, within))
+		},
+	}
+	cmd.Flags().IntVar(&within, "within", within, "days to look ahead, 0-3650")
+	return a.scopeFlags(cmd)
+}
+
 func (a *app) snapshotCmd() *cobra.Command {
 	var operations []string
 	cmd := &cobra.Command{
@@ -452,8 +488,8 @@ func (a *app) snapshotCmd() *cobra.Command {
 		Long: `Save the inventory of one target to a file, for a later diff.
 
 Reads the catalog with every field, or the operations you name. What needs a
-call for each bucket, function or database snapshot is only read when named,
-for example --operation "s3api get-bucket-policy-status". The file
+call for each bucket, function, database snapshot or target group is only read
+when named, for example --operation "s3api get-bucket-policy-status". The file
 is created for your user only and never overwritten. bornage keeps no copy and
 does not encrypt it. FILE "-" writes to standard output, so you can pipe the
 snapshot into an encryption tool.`,
@@ -496,7 +532,7 @@ snapshot into an encryption tool.`,
 			return err
 		},
 	}
-	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all but the ones with a call per bucket, function or snapshot")
+	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all but the ones with a call per item")
 	return a.scopeFlags(cmd)
 }
 
@@ -640,11 +676,11 @@ the AWS CLI for the selected targets and confirms account and role.`,
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace, exposed := false, false
+	trace, exposed, expiring := false, false, false
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, for trace and unused, or for exposed. With targets selected it is limited to their Regions.
+operations, for trace and unused, for exposed, or for expiring. With targets selected it is limited to their Regions.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
@@ -664,6 +700,9 @@ Nothing is sent to AWS.`,
 			}
 			if exposed {
 				ops = append(ops, engine.ExposedOperations()...)
+			}
+			if expiring {
+				ops = append(ops, engine.ExpiringOperations()...)
 			}
 			if len(ops) == 0 {
 				for i := range catalog.Ops {
@@ -695,6 +734,7 @@ Nothing is sent to AWS.`,
 	f.StringArrayVar(&operations, "operation", nil, "operation to allow, repeatable")
 	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
+	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
 	return cmd

@@ -84,11 +84,11 @@ func ExposedOperations() []*catalog.Op {
 	return named(exposedRules, exposedRule.reads)
 }
 
-func named(rules []exposedRule, names func(exposedRule) []string) []*catalog.Op {
+func named[R any](rules []R, names func(R) []string) []*catalog.Op {
 	var ops []*catalog.Op
 	for i := range catalog.Ops {
 		op := &catalog.Ops[i]
-		if slices.ContainsFunc(rules, func(r exposedRule) bool { return slices.Contains(names(r), op.Name()) }) {
+		if slices.ContainsFunc(rules, func(r R) bool { return slices.Contains(names(r), op.Name()) }) {
 			ops = append(ops, op)
 		}
 	}

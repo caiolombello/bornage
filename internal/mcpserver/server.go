@@ -65,6 +65,12 @@ type typesInput struct {
 	Types   []string `json:"types,omitempty" jsonschema:"only these resource types, without the limit of 20 per type"`
 }
 
+type expiringInput struct {
+	Targets []string `json:"targets" jsonschema:"targets to read"`
+	Types   []string `json:"types,omitempty" jsonschema:"only these resource types, without the limit of 20 per type"`
+	Within  *int     `json:"within,omitempty" jsonschema:"days to look ahead, default 90"`
+}
+
 // Serve blocks until the client disconnects or ctx ends.
 func Serve(ctx context.Context, e *engine.Engine, targets []config.Target, o report.Options, version string, in io.Reader, out io.Writer) error {
 	t := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
@@ -127,6 +133,14 @@ func New(e *engine.Engine, targets []config.Target, o report.Options, version st
 			targetList(p["targets"], names)
 			p["types"].Items.Enum = anys(engine.ExposedTypes())
 		}, s.exposed)
+	zero, days := 0.0, 3650.0
+	add(srv, s, "bornage_expiring", "Expiring", "List certificates close to their end, and EKS versions, database versions and Lambda runtimes whose support ends soon or already ended, by date. Read-only.", true,
+		func(p map[string]*jsonschema.Schema) {
+			targetList(p["targets"], names)
+			p["types"].Items.Enum = anys(engine.ExpiringTypes())
+			p["within"].Type, p["within"].Types = "integer", nil
+			p["within"].Minimum, p["within"].Maximum = &zero, &days
+		}, s.expiring)
 	if slices.ContainsFunc(targets, func(t config.Target) bool { return t.Connection != "" }) {
 		add(srv, s, "bornage_query", "Query", "Run a constrained SELECT through Steampipe. Results may be cached. Read-only.", true,
 			func(p map[string]*jsonschema.Schema) {
@@ -269,5 +283,18 @@ func (s *server) exposed(ctx context.Context, in typesInput) (report.Report, int
 		return report.Report{}, 0, err
 	}
 	rep, err := s.engine.Exposed(ctx, targets, in.Types)
+	return rep, 0, err
+}
+
+func (s *server) expiring(ctx context.Context, in expiringInput) (report.Report, int, error) {
+	targets, err := s.pick(in.Targets)
+	if err != nil {
+		return report.Report{}, 0, err
+	}
+	within := 90
+	if in.Within != nil {
+		within = *in.Within
+	}
+	rep, err := s.engine.Expiring(ctx, targets, in.Types, within)
 	return rep, 0, err
 }

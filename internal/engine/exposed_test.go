@@ -84,8 +84,8 @@ func fill(projection, rows string, more bool) []byte {
 	}
 	for i := range list {
 		row := map[string]any{"_owner": "111111111111"}
-		for _, op := range ExposedOperations() {
-			if Projection(op, allFields(op)) == projection {
+		for i := range catalog.Ops {
+			if op := &catalog.Ops[i]; Projection(op, allFields(op)) == projection {
 				for _, f := range op.Fields {
 					if f.Arg == "" {
 						row[f.Name] = nil

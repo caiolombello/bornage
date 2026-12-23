@@ -116,6 +116,7 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		{0, []string{"trace", "-t", "lab-east", "vpc-2eaab44b18419b310", "--depth", "2"}}, {0, []string{"trace", "-t", "lab-east", "orders", "--type", "subnet"}},
 		{0, []string{"unused", "-g", "sandbox"}}, {1, []string{"unused", "-t", "denied"}}, {1, []string{"unused", "-t", "expired", "-t", "lab-east", "volume"}},
 		{0, []string{"exposed", "-g", "sandbox"}}, {1, []string{"exposed", "-t", "denied"}}, {0, []string{"exposed", "-t", "lab-east", "bucket", "security_group"}},
+		{0, []string{"expiring", "-g", "sandbox"}}, {1, []string{"expiring", "-t", "denied", "--within", "3650"}},
 		{0, []string{"aws", "-t", "lab-east", "acm", "list-certificates", "-w", "not_after<2026-04-30", "-w", "type!=PRIVATE"}},
 	} {
 		for i, arg := range tc.args {
@@ -199,14 +200,15 @@ func TestSnapshotAndDiff(t *testing.T) {
 func TestLocalCommands(t *testing.T) {
 	path := fixturetest.Install(t)
 	for want, args := range map[string][]string{
-		"bornage ":                {"version"},
-		"Read-only AWS inventory": {"--help"},
-		"--count-by":              {"help", "aws"},
-		"urn:bornage:report:v1":   {"schema"},
-		"us-west-2":               {"policy", "-g", "sandbox"},
-		"rds:DescribeDBInstances": {"policy", "--trace"},
-		"bash completion":         {"completion", "bash"},
-		"lab-east":                {"__complete", "aws", "--target", ""},
+		"bornage ":                    {"version"},
+		"Read-only AWS inventory":     {"--help"},
+		"--count-by":                  {"help", "aws"},
+		"urn:bornage:report:v1":       {"schema"},
+		"us-west-2":                   {"policy", "-g", "sandbox"},
+		"rds:DescribeDBInstances":     {"policy", "--trace"},
+		"eks:DescribeClusterVersions": {"policy", "--expiring"},
+		"bash completion":             {"completion", "bash"},
+		"lab-east":                    {"__complete", "aws", "--target", ""},
 	} {
 		var out, errs bytes.Buffer
 		if code := runTest(t.Context(), nil, &out, &errs, args); code != 0 || !strings.Contains(out.String(), want) {

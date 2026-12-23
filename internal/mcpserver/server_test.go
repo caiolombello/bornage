@@ -57,7 +57,7 @@ func call(t *testing.T, cs *mcp.ClientSession, tool, args string) (string, bool)
 func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	cs := connect(t, "lab-east")
 	tools, err := cs.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 6 {
+	if err != nil || len(tools.Tools) != 7 {
 		t.Fatal(err, len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {
@@ -68,7 +68,7 @@ func TestToolsAreReadOnlyAndScoped(t *testing.T) {
 	}
 	// Without a Steampipe connection there is nothing for the SQL tool to do.
 	tools, err = connect(t, "expired").ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 5 {
+	if err != nil || len(tools.Tools) != 6 {
 		t.Fatal(err)
 	}
 }
@@ -88,6 +88,8 @@ func TestCalls(t *testing.T) {
 		{"bornage_unused", `{"targets":["lab-east"],"types":["elastic_ip"]}`, `"name":"203.0.113.12"`},
 		{"bornage_exposed", `{"targets":["lab-east","denied"]}`, `"not_checked":["db_snapshot","db_cluster_snapshot","db_instance"]`},
 		{"bornage_exposed", `{"targets":["lab-east"],"types":["bucket"]}`, `"why":"public through bucket policy"`},
+		{"bornage_expiring", `{"targets":["lab-east","denied"]}`, `"not_checked":["db_cluster","db_instance"]`},
+		{"bornage_expiring", `{"targets":["lab-east"],"types":["function"],"within":3650}`, `"version":"nodejs22.x","date":"2027-05-30"`},
 		{"bornage_inventory", `{"targets":["lab-east"],"operation":"ec2 describe-volumes","where":["state!=in-use","size>100"],"count_by":"state"}`, `"count":6`},
 	} {
 		if got, failed := call(t, cs, tc.tool, tc.args); failed || !strings.Contains(got, tc.want) {
@@ -112,6 +114,8 @@ func TestCalls(t *testing.T) {
 		{"bornage_trace", `{"target":"demo-west","id":"orders"}`},
 		{"bornage_trace", `{"target":"lab-east","id":"orders","types":["bucket"]}`},
 		{"bornage_unused", `{"targets":["demo-west"]}`},
+		{"bornage_expiring", `{"targets":["demo-west"]}`},
+		{"bornage_expiring", `{"targets":["lab-east"],"within":-1}`},
 		{"bornage_unused", `{"targets":["lab-east"],"types":["subnet"]}`},
 		{"bornage_exposed", `{"targets":["demo-west"]}`},
 		{"bornage_exposed", `{"targets":["lab-east"],"types":["volume"]}`},

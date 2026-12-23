@@ -38,6 +38,8 @@ var (
 	ErrSnapshotTarget = errors.New("a snapshot covers exactly one target")
 	ErrSnapshotScope  = errors.New("the snapshots cover different accounts or Regions")
 
+	ErrWithin = errors.New("--within takes 0 to 3650 days")
+
 	ErrFindings       = errors.New("not a file that exposed --save wrote")
 	ErrFindingsTarget = errors.New("--save and --since take exactly one target")
 	ErrFindingsScope  = errors.New("the saved file covers another account or Region")
@@ -64,10 +66,11 @@ type Engine struct {
 	Workers int
 	Timeout time.Duration
 	slots   chan struct{} // one per running AWS CLI process
+	now     func() time.Time
 }
 
 func New(cfg *config.Config, run Runner, caller string) *Engine {
-	return &Engine{cfg: cfg, run: run, caller: caller, Workers: 8, Timeout: 30 * time.Second}
+	return &Engine{cfg: cfg, run: run, caller: caller, Workers: 8, Timeout: 30 * time.Second, now: time.Now}
 }
 
 func (e *Engine) limits() error {

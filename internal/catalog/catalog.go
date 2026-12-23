@@ -62,8 +62,9 @@ type Op struct {
 	// Unset marks an API that answers with an error when nothing is
 	// configured. The item is then returned without values.
 	Unset bool
-	// OnRequest keeps an operation with one call per bucket, function,
-	// snapshot or target group out of a snapshot that names no operations.
+	// OnRequest keeps an operation out of a snapshot that names no
+	// operations: one call per bucket, function, snapshot or target group, or
+	// facts about AWS and not about the account.
 	OnRequest bool
 	// Extends marks items that add references to a node of another type with
 	// the same key, instead of being nodes themselves.
@@ -530,6 +531,17 @@ var Ops = []Op{
 		},
 	},
 	{
+		// What AWS supports, the same for every account. AWS gives no dates for
+		// commercial engines and for some new versions.
+		Service: "rds", Command: "describe-db-major-engine-versions", Node: "db_engine_version", Items: "DBMajorEngineVersions",
+		Action: "rds:DescribeDBMajorEngineVersions", OnRequest: true,
+		Fields: []Field{
+			{Name: "engine_version", Path: "join('/',[Engine,MajorEngineVersion])", Kind: Slug, Default: true},
+			{Name: "standard_support_ends", Path: "SupportedEngineLifecycles[?ends_with(LifecycleSupportName,'-standard-support')] | [0].LifecycleSupportEndDate", Kind: Time, Default: true},
+			{Name: "extended_support_ends", Path: "SupportedEngineLifecycles[?ends_with(LifecycleSupportName,'-extended-support')] | [0].LifecycleSupportEndDate", Kind: Time, Default: true},
+		},
+	},
+	{
 		// Amazon DocumentDB and Neptune clusters appear here too.
 		Service: "rds", Command: "describe-db-clusters", Node: "db_cluster", Items: "DBClusters",
 		Owner: "DBClusterArn", Table: "aws_rds_db_cluster", Action: "rds:DescribeDBClusters",
@@ -639,6 +651,17 @@ var Ops = []Op{
 			{Name: "cluster_name", Path: "clusterName", Kind: Slug, Ref: "eks_cluster"},
 			{Name: "subnet_ids", Path: "subnets[]", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "auto_scaling_group_names", Path: "resources.autoScalingGroups[].name", Kind: Text, List: true, Ref: "auto_scaling_group"},
+		},
+	},
+	{
+		// What AWS supports, the same for every account.
+		Service: "eks", Command: "describe-cluster-versions", Node: "eks_version", Items: "clusterVersions",
+		Extra: []string{"--include-all"}, Action: "eks:DescribeClusterVersions", OnRequest: true,
+		Fields: []Field{
+			{Name: "version", Path: "clusterVersion", Kind: Slug, Default: true},
+			{Name: "status", Path: "versionStatus", Kind: Slug, Default: true},
+			{Name: "standard_support_ends", Path: "endOfStandardSupportDate", Kind: Time, Default: true},
+			{Name: "extended_support_ends", Path: "endOfExtendedSupportDate", Kind: Time, Default: true},
 		},
 	},
 	{
