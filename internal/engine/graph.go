@@ -235,6 +235,31 @@ func digest(res *report.Result, records []report.Record, types []string, keys ..
 	res.Records = kept
 }
 
+// survey runs one question about several resource types against each target.
+func (e *Engine) survey(ctx context.Context, name string, targets []config.Target, types, valid []string, one func(context.Context, config.Target) report.Result) (report.Report, error) {
+	if err := cmp.Or(checkTypes(types, valid), e.limits()); err != nil {
+		return report.Report{}, err
+	}
+	audit, err := e.audit(name, targets)
+	if err != nil {
+		return report.Report{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
+	defer cancel()
+	rep := report.Report{Operation: name, Freshness: "live"}
+	for _, kind := range types {
+		rep.Filter = append(rep.Filter, "type="+kind)
+	}
+	for _, t := range targets { // one at a time, each already reads in parallel
+		if ctx.Err() != nil {
+			rep.Results = append(rep.Results, report.Result{Scope: scope(t), Error: problem("deadline_or_cancelled")})
+			continue
+		}
+		rep.Results = append(rep.Results, one(ctx, t))
+	}
+	return rep, audit(rep)
+}
+
 // checkTypes validates type names against the ones a command can report.
 func checkTypes(types, valid []string) error {
 	for i, kind := range types {

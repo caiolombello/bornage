@@ -58,12 +58,6 @@ func UnusedTypes() []string {
 // Unused lists resources that nothing in the inventory uses. A type is only
 // judged when every read it depends on was complete.
 func (e *Engine) Unused(ctx context.Context, targets []config.Target, types []string) (report.Report, error) {
-	if err := checkTypes(types, UnusedTypes()); err != nil {
-		return report.Report{}, err
-	}
-	if err := e.limits(); err != nil {
-		return report.Report{}, err
-	}
 	var rules []unusedRule
 	for _, r := range unusedRules {
 		if len(types) == 0 || slices.Contains(types, r.node) {
@@ -76,20 +70,9 @@ func (e *Engine) Unused(ctx context.Context, targets []config.Target, types []st
 			ops = append(ops, op)
 		}
 	}
-	audit, err := e.audit("unused", targets)
-	if err != nil {
-		return report.Report{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
-	defer cancel()
-	rep := report.Report{Operation: "unused", Freshness: "live"}
-	for _, kind := range types {
-		rep.Filter = append(rep.Filter, "type="+kind)
-	}
-	for _, t := range targets { // one at a time, each already reads in parallel
-		rep.Results = append(rep.Results, e.unused(ctx, t, ops, rules, types))
-	}
-	return rep, audit(rep)
+	return e.survey(ctx, "unused", targets, types, UnusedTypes(), func(ctx context.Context, t config.Target) report.Result {
+		return e.unused(ctx, t, ops, rules, types)
+	})
 }
 
 func (r unusedRule) needs(op *catalog.Op) bool {
@@ -104,11 +87,7 @@ func (r unusedRule) uses(op *catalog.Op) bool {
 
 func (e *Engine) unused(ctx context.Context, t config.Target, ops []*catalog.Op, rules []unusedRule, types []string) report.Result {
 	res := report.Result{Scope: scope(t)}
-	code := "deadline_or_cancelled"
-	if ctx.Err() == nil {
-		code = e.attest(ctx, t)
-	}
-	if code != "" {
+	if code := e.attest(ctx, t); code != "" {
 		res.Error = problem(code)
 		return res
 	}

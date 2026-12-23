@@ -98,42 +98,24 @@ func named(rules []exposedRule, names func(exposedRule) []string) []*catalog.Op 
 // Exposed lists what is open to everyone on the internet, or to every AWS
 // account.
 func (e *Engine) Exposed(ctx context.Context, targets []config.Target, types []string) (report.Report, error) {
-	if err := checkTypes(types, ExposedTypes()); err != nil {
-		return report.Report{}, err
-	}
-	if err := e.limits(); err != nil {
-		return report.Report{}, err
-	}
+	return e.survey(ctx, "exposed", targets, types, ExposedTypes(), func(ctx context.Context, t config.Target) report.Result {
+		res, found := e.exposed(ctx, t, types)
+		digest(&res, found, types, "type")
+		return res
+	})
+}
+
+// exposed returns the result without records, and every record found.
+func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (report.Result, []report.Record) {
 	var rules []exposedRule
 	for _, r := range exposedRules {
 		if len(types) == 0 || slices.Contains(types, r.node) {
 			rules = append(rules, r)
 		}
 	}
-	audit, err := e.audit("exposed", targets)
-	if err != nil {
-		return report.Report{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
-	defer cancel()
-	rep := report.Report{Operation: "exposed", Freshness: "live"}
-	for _, kind := range types {
-		rep.Filter = append(rep.Filter, "type="+kind)
-	}
-	for _, t := range targets { // one at a time, each already reads in parallel
-		rep.Results = append(rep.Results, e.exposed(ctx, t, rules, types))
-	}
-	return rep, audit(rep)
-}
-
-func (e *Engine) exposed(ctx context.Context, t config.Target, rules []exposedRule, types []string) report.Result {
 	res := report.Result{Scope: scope(t), Note: exposedNote}
-	code := "deadline_or_cancelled"
-	if ctx.Err() == nil {
-		code = e.attest(ctx, t)
-	}
-	if code != "" {
-		return report.Result{Scope: scope(t), Error: problem(code)}
+	if code := e.attest(ctx, t); code != "" {
+		return report.Result{Scope: scope(t), Error: problem(code)}, nil
 	}
 	x := &exposure{account: t.Account, lists: &lists{}, sources: map[string]report.Source{}, index: map[node]report.Record{}}
 	x.read = func(reads []read) ([][]report.Record, []report.Source) { return e.readEach(ctx, t, reads) }
@@ -166,8 +148,7 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, rules []exposedRu
 	}
 	x.g.reads = x.order
 	x.g.account(&res)
-	digest(&res, x.found, types, "type")
-	return res
+	return res, x.found
 }
 
 // exposure is what one run knows about one target.

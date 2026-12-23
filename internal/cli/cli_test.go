@@ -13,6 +13,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/caiolombello/bornage/internal/engine"
+	"github.com/caiolombello/bornage/internal/fixture"
 	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
 	"github.com/caiolombello/bornage/schema"
 )
@@ -234,4 +235,41 @@ func TestWriteFailureIsAnError(t *testing.T) {
 	if code := run(t.Context(), []string{"ops"}, &app{out: broken{}}, &errs); code != 2 || errs.String() != "bornage: cannot write output\n" {
 		t.Fatal(code, errs.String())
 	}
+}
+
+func TestExposedSaveAndSince(t *testing.T) {
+	fixturetest.Install(t)
+	dir := t.TempDir()
+	monday, tuesday := filepath.Join(dir, "monday.json"), filepath.Join(dir, "tuesday.json")
+	invoke(t, engine.Execute, 0, "exposed", "-t", "lab-east", "--save", monday, "--limit", "1")
+	if info, err := os.Stat(monday); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(monday)
+	if strings.Contains(string(data), fixture.Secret) || strings.Count(string(data), `"type":`) < 5 {
+		t.Fatal("the file must hold everything, whatever --limit says, and no dropped field")
+	}
+	invoke(t, nil, 2, "exposed", "-t", "lab-east", "--save", monday) // never overwritten
+	if after, _ := os.ReadFile(monday); string(after) != string(data) {
+		t.Fatal("changed an existing file")
+	}
+	if out := invoke(t, engine.Execute, 0, "exposed", "-t", "lab-east", "--since", monday, "--save", tuesday, "-o", "compact"); !strings.Contains(out, `"matched":0`) || !strings.Contains(out, `"compared":{`) {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat(tuesday); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"-g", "sandbox"}, {"-t", "demo-west", "--since", monday}, {"-t", "lab-east", "--since", monday, "bucket"}, {"-t", "lab-east", "nonsense"}} {
+		path := filepath.Join(dir, "none.json")
+		invoke(t, nil, 2, append([]string{"exposed", "--save", path}, args...)...)
+		if _, err := os.Stat(path); err == nil {
+			t.Fatal("left a useless file behind", args)
+		}
+	}
+	path := filepath.Join(dir, "none.json")
+	invoke(t, engine.Execute, 1, "exposed", "-t", "wrong-role", "--save", path)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("saved a target whose identity did not match")
+	}
+	invoke(t, nil, 2, "exposed", "-t", "lab-east", "--since", filepath.Join(dir, "missing.json"))
 }

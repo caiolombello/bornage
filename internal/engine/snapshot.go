@@ -127,6 +127,10 @@ var (
 	snapshotError   = regexp.MustCompile(`^[a-z_]{0,40}$`)
 )
 
+func validScope(s report.Scope) bool {
+	return snapshotAccount.MatchString(s.Account) && snapshotLabel.MatchString(s.Region) && snapshotLabel.MatchString(s.Target)
+}
+
 // ReadSnapshot validates a saved snapshot as strictly as an adapter reply. A
 // file can be edited, and its values end up in a terminal or a model.
 func ReadSnapshot(in io.Reader) (*Snapshot, error) {
@@ -145,8 +149,7 @@ func ReadSnapshot(in io.Reader) (*Snapshot, error) {
 			Records   []map[string]any `json:"records"`
 		} `json:"operations"`
 	}
-	if !decode(data, &raw) || raw.Schema != snapshotSchema || !snapshotAccount.MatchString(raw.Scope.Account) ||
-		!snapshotLabel.MatchString(raw.Scope.Region) || !snapshotLabel.MatchString(raw.Scope.Target) {
+	if !decode(data, &raw) || raw.Schema != snapshotSchema || !validScope(raw.Scope) {
 		return nil, ErrSnapshot
 	}
 	taken, err := time.Parse(time.RFC3339, raw.Taken)

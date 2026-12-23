@@ -37,6 +37,11 @@ var (
 	ErrSnapshot       = errors.New("not a valid bornage snapshot file")
 	ErrSnapshotTarget = errors.New("a snapshot covers exactly one target")
 	ErrSnapshotScope  = errors.New("the snapshots cover different accounts or Regions")
+
+	ErrFindings       = errors.New("not a file that exposed --save wrote")
+	ErrFindingsTarget = errors.New("--save and --since take exactly one target")
+	ErrFindingsScope  = errors.New("the saved file covers another account or Region")
+	ErrFindingsTypes  = errors.New("--since checks the same types as the saved file, name none")
 )
 
 // NameError tells the caller which names would have worked. It carries

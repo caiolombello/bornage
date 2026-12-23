@@ -39,9 +39,9 @@ var (
 	errUsage  = errors.New("invalid arguments, see: bornage --help")
 	errOutput = errors.New("cannot write output")
 
-	errSaved      = errors.New("the snapshot file already exists, left unchanged")
-	errNoSave     = errors.New("cannot write the snapshot file")
-	errNoSnapshot = errors.New("cannot open the snapshot file")
+	errSaved      = errors.New("the file already exists, left unchanged")
+	errNoSave     = errors.New("cannot write the file")
+	errNoSnapshot = errors.New("cannot open the file")
 )
 
 // printable lists every error allowed on stderr. Anything else, including
@@ -49,7 +49,7 @@ var (
 var printable = []error{
 	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
-	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, errSaved, errNoSave, errNoSnapshot,
+	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
 }
 
@@ -365,7 +365,8 @@ type to list all of it.`,
 }
 
 func (a *app) exposedCmd() *cobra.Command {
-	return a.scopeFlags(&cobra.Command{
+	var save, since string
+	cmd := &cobra.Command{
 		Use:   "exposed [TYPE]...",
 		Short: "List what is open to the internet or to every AWS account",
 		Long: `List what is open to the internet or to every AWS account.
@@ -379,6 +380,7 @@ func (a *app) exposedCmd() *cobra.Command {
   instance, network_interface
                        public address, route and open security group
   load_balancer        internet-facing, with a listener its groups let in
+  load_balancer_target instance, function or interface behind one of those
   function             function URL with auth type NONE
   eks_cluster          API endpoint that accepts every address
   resource_policy      public access found by IAM Access Analyzer, for queues,
@@ -390,9 +392,16 @@ It describes configuration. It sends nothing to the resources, and it does not
 check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
 A type is listed under "not_checked" when bornage could not see all of it, so
 no records does not mean safe. At most 20 records per type are listed. Name a
-type to list all of it.`,
+type to list all of it.
+
+--save writes everything found to a new file for your user only. --since reads
+such a file and lists the differences instead: "new", "changed" and "gone".
+"maybe_new" means the earlier run could not judge that type. Differences do
+not change the exit code, look at "matched".`,
 		Example: `  bornage exposed -t lab-east
-  bornage exposed -g sandbox bucket snapshot`,
+  bornage exposed -g sandbox bucket snapshot
+  bornage exposed -t lab-east --save monday.json
+  bornage exposed -t lab-east --since monday.json --save tuesday.json`,
 		ValidArgs: engine.ExposedTypes(),
 		Args:      cobra.ArbitraryArgs, // the engine names the valid types
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -400,9 +409,39 @@ type to list all of it.`,
 			if err != nil {
 				return err
 			}
-			return a.emit(e.Exposed(cmd.Context(), targets, args))
+			if save == "" && since == "" {
+				return a.emit(e.Exposed(cmd.Context(), targets, args))
+			}
+			var before *engine.Findings
+			if since != "" {
+				if before, err = load(a, since, engine.ReadFindings); err != nil {
+					return err
+				}
+			}
+			if save == "" {
+				_, rep, err := e.ExposedSince(cmd.Context(), targets, args, before)
+				return a.emit(rep, err)
+			}
+			file, err := create(save) // fail on a bad path before AWS is contacted
+			if err != nil {
+				return err
+			}
+			after, rep, err := e.ExposedSince(cmd.Context(), targets, args, before)
+			if err == nil && after != nil && after.Encode(file) != nil {
+				err = errNoSave
+			}
+			if file.Close() != nil && err == nil {
+				err = errNoSave
+			}
+			if err != nil || after == nil {
+				os.Remove(save) // created above, holds nothing useful
+			}
+			return a.emit(rep, err)
 		},
-	})
+	}
+	cmd.Flags().StringVar(&save, "save", "", "write everything found to this new file, for one target")
+	cmd.Flags().StringVar(&since, "since", "", "list what changed since this file from --save, - reads standard input")
+	return a.scopeFlags(cmd)
 }
 
 func (a *app) snapshotCmd() *cobra.Command {
@@ -430,12 +469,8 @@ snapshot into an encryption tool.`,
 			out := a.out
 			var file *os.File
 			if args[0] != "-" {
-				file, err = os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-				if errors.Is(err, os.ErrExist) {
-					return errSaved
-				}
-				if err != nil {
-					return errNoSave
+				if file, err = create(args[0]); err != nil {
+					return err
 				}
 				out = file
 			}
@@ -465,6 +500,18 @@ snapshot into an encryption tool.`,
 	return a.scopeFlags(cmd)
 }
 
+// create opens a new file for the current user only.
+func create(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil, errSaved
+	}
+	if err != nil {
+		return nil, errNoSave
+	}
+	return file, nil
+}
+
 func (a *app) diffCmd() *cobra.Command {
 	return a.scopeFlags(&cobra.Command{
 		Use:   "diff BEFORE [AFTER]",
@@ -488,7 +535,7 @@ Differences do not change the exit code, look at "matched".`,
 			sides := make([]*engine.Snapshot, len(args))
 			for i, path := range args {
 				var err error
-				if sides[i], err = a.open(path); err != nil {
+				if sides[i], err = load(a, path, engine.ReadSnapshot); err != nil {
 					return err
 				}
 			}
@@ -513,16 +560,16 @@ Differences do not change the exit code, look at "matched".`,
 	})
 }
 
-func (a *app) open(path string) (*engine.Snapshot, error) {
+func load[T any](a *app, path string, read func(io.Reader) (*T, error)) (*T, error) {
 	if path == "-" {
-		return engine.ReadSnapshot(a.in)
+		return read(a.in)
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, errNoSnapshot
 	}
 	defer f.Close()
-	return engine.ReadSnapshot(f)
+	return read(f)
 }
 
 func (a *app) opsCmd() *cobra.Command {
