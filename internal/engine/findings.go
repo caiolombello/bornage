@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/netip"
 	"reflect"
@@ -60,6 +61,8 @@ func ReadFindings(in io.Reader) (*Findings, error) {
 			Ports  []string `json:"ports"`
 			IPs    []string `json:"public_ips"`
 			Groups []string `json:"security_group_ids"`
+			Role   string   `json:"role"` // since 0.7.0
+			Access string   `json:"role_access"`
 		} `json:"records"`
 	}
 	if !decode(data, &raw) || raw.Schema != findingsSchema || !validScope(raw.Scope) {
@@ -90,6 +93,7 @@ func ReadFindings(in io.Reader) (*Findings, error) {
 			return slices.ContainsFunc(list, func(s string) bool { return !ok(s) })
 		}
 		if !findingID.MatchString(r.ID) || !findingWhy.MatchString(r.Why) || bad(r.Ports, findingPort.MatchString) || bad(r.Groups, findingID.MatchString) ||
+			(r.Role != "" && !findingID.MatchString(r.Role)) || !slices.Contains([]string{"", fullAccess, fullBounded, notFull}, r.Access) ||
 			bad(r.IPs, func(s string) bool { a, err := netip.ParseAddr(s); return err == nil && a.Zone() == "" }) {
 			return nil, ErrFindings
 		}
@@ -97,7 +101,7 @@ func ReadFindings(in io.Reader) (*Findings, error) {
 		if r.Name != nil {
 			name, _ = findingName.Check(*r.Name)
 		}
-		out.Records = append(out.Records, reachable(r.Type, r.ID, name, r.Why, reach{ports: r.Ports, addresses: r.IPs, groups: r.Groups}))
+		out.Records = append(out.Records, held(reachable(r.Type, r.ID, name, r.Why, reach{ports: r.Ports, addresses: r.IPs, groups: r.Groups}), r.Role, r.Access))
 	}
 	return out, nil
 }
@@ -167,18 +171,25 @@ func since(before, after *Findings) []report.Record {
 	add := func(change string, r report.Record, why, was any) {
 		out = append(out, report.Record{{Name: "change", Value: change}, {Name: "type", Value: r.Get("type")}, {Name: "id", Value: r.Get("id")}, {Name: "name", Value: r.Get("name")},
 			{Name: "why", Value: why}, {Name: "ports", Value: r.Get("ports")}, {Name: "ports_before", Value: was},
-			{Name: "public_ips", Value: r.Get("public_ips")}, {Name: "security_group_ids", Value: r.Get("security_group_ids")}})
+			{Name: "public_ips", Value: r.Get("public_ips")}, {Name: "security_group_ids", Value: r.Get("security_group_ids")},
+			{Name: "role", Value: r.Get("role")}, {Name: "role_access", Value: r.Get("role_access")}})
 	}
 	for _, r := range after.Records {
 		kind := r.Get("type").(string)
 		was, known := old[key{kind, r.Get("id").(string)}]
+		access := was.Get("role_access") // unknown on one side is not a change
+		gained := access != nil && r.Get("role_access") != nil && access != r.Get("role_access")
 		switch {
 		case !known && slices.Contains(before.Checked, kind):
 			add("new", r, r.Get("why"), nil)
 		case !known:
 			add("maybe_new", r, r.Get("why"), nil)
-		case !reflect.DeepEqual(was.Get("ports"), r.Get("ports")) || was.Get("why") != r.Get("why"):
-			add("changed", r, r.Get("why"), was.Get("ports"))
+		case !reflect.DeepEqual(was.Get("ports"), r.Get("ports")) || was.Get("why") != r.Get("why") || gained:
+			why := r.Get("why")
+			if gained {
+				why = fmt.Sprintf("%s, role_access was %s", why, access)
+			}
+			add("changed", r, why, was.Get("ports"))
 		}
 	}
 	for _, r := range before.Records {

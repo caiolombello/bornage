@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -33,11 +34,13 @@ func TestUnused(t *testing.T) {
 		t.Fatal(err, len(rep.Results))
 	}
 	got := listed(rep.Results[0])
-	if len(got["volume"]) != 6 {
-		t.Error(got["volume"])
+	if len(got["volume"]) != 6 || len(got["stopped_instance"]) != 11 {
+		t.Error(got["volume"], got["stopped_instance"])
 	}
 	delete(got, "volume")
-	want := map[string][]string{"elastic_ip": {fixture.ID(lab, "eipalloc-", "forgotten")}, "load_balancer": {"ingest"}, "target_group": {"checkout-old"},
+	delete(got, "stopped_instance")
+	// The volume that AWS also calls idle is not listed twice.
+	want := map[string][]string{"stopped_database": {"archive"}, "idle": {"arn:aws:ecs:us-east-1:111111111111:service/shop/search"}, "elastic_ip": {fixture.ID(lab, "eipalloc-", "forgotten")}, "load_balancer": {"ingest"}, "target_group": {"checkout-old"},
 		"certificate": {"arn:aws:acm:us-east-1:111111111111:certificate/00000000-0000-4000-8000-000000000003"}, "internet_gateway": {fixture.ID(lab, "igw-", "spare")}, "security_group": {fixture.ID(lab, "sg-", "legacy")}}
 	a, _ := json.Marshal(got)
 	b, _ := json.Marshal(want)
@@ -64,7 +67,7 @@ func TestUnusedNeedsEveryRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := rep.Results[0]
-	if !slices.Equal(res.NotChecked, []string{"security_group"}) || len(listed(res)["security_group"]) != 0 || len(listed(res)["volume"]) != 6 || !rep.Failed() {
+	if !slices.Equal(res.NotChecked, []string{"stopped_database", "security_group"}) || len(listed(res)["security_group"]) != 0 || len(listed(res)["volume"]) != 6 || !rep.Failed() {
 		t.Fatal(res.NotChecked, listed(res))
 	}
 	// Types that do not need the denied read are complete, and read nothing else.
@@ -219,7 +222,7 @@ func TestExitNeedsALiveGateway(t *testing.T) {
 
 func TestUnusedReadsNothingTraceDoesNot(t *testing.T) {
 	for _, r := range unusedRules {
-		if !slices.ContainsFunc(TraceOperations(), r.needs) {
+		if !slices.ContainsFunc(TraceOperations(), func(op *catalog.Op) bool { return op.Node == r.node }) {
 			t.Error(r.node, "is not covered by policy --trace")
 		}
 	}
@@ -236,8 +239,11 @@ func TestUnusedPrices(t *testing.T) {
 	for _, r := range res.Records {
 		got[r.Get("type").(string)] += r.Get("monthly_usd").(float64)
 	}
-	// Six gp2 volumes of 200 GB, an idle address and a network load balancer.
-	if got["volume"] != 120 || got["elastic_ip"] != 3.65 || got["load_balancer"] != 16.43 || got["security_group"] != 0 || *res.MonthlyUSD != 140.08 {
+	// Six gp2 volumes of 200 GB, an idle address, a network load balancer, 11
+	// instances with 40 GB of gp3, and 100 GB of a database in two zones. The
+	// estimate for the idle service is not part of the total.
+	if got["volume"] != 120 || got["elastic_ip"] != 3.65 || got["load_balancer"] != 16.43 || got["security_group"] != 0 || math.Round(got["stopped_instance"]*100) != 3520 || got["stopped_database"] != 23 ||
+		got["idle"] != 41.24 || *res.MonthlyUSD != 198.28 || !strings.Contains(res.Note, "estimates $41.24.") {
 		t.Error(got, *res.MonthlyUSD)
 	}
 	if !strings.Contains(res.Note, prices.AsOf) || strings.Contains(res.Note, "No price") {
@@ -295,11 +301,22 @@ func TestPriceTable(t *testing.T) {
 	for _, kind := range []string{"standard", "gp2", "gp3", "io1", "io2", "st1", "sc1"} {
 		want = append(want, "volume/"+kind)
 	}
+	for _, kind := range []string{"standard", "gp2", "gp3", "io1", "io2"} {
+		want = append(want, "database/single/"+kind, "database/multi/"+kind)
+	}
 	for region, table := range prices.Regions {
 		for _, name := range want {
 			usd, known := table[name]
 			if !known && region == "sa-west-1" && name == "nat_gateway" {
 				continue // not on the list yet
+			}
+			if !known && strings.HasPrefix(name, "database/") && strings.HasSuffix(name, "/standard") {
+				continue // the old kind, which new Regions do not offer
+			}
+			if kind, multi := strings.CutPrefix(name, "database/multi/"); multi && known {
+				if single := table["database/single/"+kind]; usd < single*1.5 || usd > single*2.5 {
+					t.Error(region, name, usd, "is not about twice", single)
+				}
 			}
 			if low, high := 0.005, 100.0; !known || usd < low || usd > high {
 				t.Error(region, name, usd)

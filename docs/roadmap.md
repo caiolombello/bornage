@@ -20,11 +20,13 @@ In the same account `exposed` listed the one instance that was open over IPv4 an
 
 Version 0.6.0 added three. The support dates of 61 database engine versions and 15 Kubernetes versions matched the raw answers. Those reads used an administrator role: the three new names in the policy were checked against the AWS service reference, not by running with that policy alone. The account had no target groups, databases or clusters left, so load balancer targets, the dates next to a running database or cluster, and the price of an unused resource have only been tested with synthetic data.
 
+Version 0.7.0 added two. In both Regions all forty-three operations matched the raw answers, again with an administrator role. A separate calculation from the raw policies agreed on which of the 52 roles allow everything. AWS validated the policy with the optional actions, but bornage has not run with that policy alone. The account had no idle recommendations, no stopped resources and nothing open with a role, so those findings have only been tested with synthetic data.
+
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
 ## Not planned
 
-Commands that change AWS, a way to read every account at once, and compliance rules, scores or the analysis of IAM permissions. [Other tools do those well](adr/0007-exposed.md).
+Commands that change AWS, a way to read every account at once, and compliance rules, scores or the analysis of IAM permissions beyond [whether a role allows everything](adr/0009-roles-stopped-and-idle.md). [Other tools do those well](adr/0007-exposed.md).
 
 ## Known limits
 
@@ -38,6 +40,8 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 - Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
 - `unused` does not see launch templates. Its prices leave out IOPS, throughput, traffic and discounts, and [are as old as the installed version](adr/0008-what-changes-ends-and-costs.md).
+- `role_access` looks at the policies of the role only. It does not read organization policies, session policies or resource policies, and it does not find ways to gain more. Roles of ECS tasks are not read.
+- `unused` does not read metrics. A running resource without work is only listed when AWS Compute Optimizer found it, up to 100 for each target.
 - `expiring` reads certificates from ACM, not from IAM or from inside a server. It does not judge ElastiCache, OpenSearch or operating systems.
 - Load balancer targets come from the target groups. A target of a type AWS adds later is not shown.
 - SQL filters take `=` only.

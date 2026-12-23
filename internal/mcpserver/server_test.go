@@ -84,7 +84,7 @@ func TestCalls(t *testing.T) {
 		{"bornage_query", `{"targets":["lab-east"],"sql":"select volume_id from aws_ebs_volume where encrypted = false limit 2"}`, `"may_be_cached"`},
 		{"bornage_trace", `{"target":"lab-east","id":"orders"}`, `"via":"security_group_ids"`},
 		{"bornage_trace", `{"target":"lab-east","id":"orders","types":["subnet"]}`, `"filter":["type=subnet"]`},
-		{"bornage_unused", `{"targets":["lab-east","denied"]}`, `"not_checked":["security_group"]`},
+		{"bornage_unused", `{"targets":["lab-east","denied"]}`, `"not_checked":["stopped_database","security_group"]`},
 		{"bornage_unused", `{"targets":["lab-east"],"types":["elastic_ip"]}`, `"name":"203.0.113.12"`},
 		{"bornage_exposed", `{"targets":["lab-east","denied"]}`, `"not_checked":["db_snapshot","db_cluster_snapshot","db_instance"]`},
 		{"bornage_exposed", `{"targets":["lab-east"],"types":["bucket"]}`, `"why":"public through bucket policy"`},

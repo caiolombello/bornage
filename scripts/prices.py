@@ -26,6 +26,11 @@ HOURLY = [
 ]
 VOLUMES = {"standard": "", "gp2": ".gp2", "gp3": ".gp3", "st1": ".st1", "sc1": ".sc1", "io1": ".piops", "io2": ".io2"}
 
+# What RDS stores data on, and its usage type. The engines cost the same, but
+# the list repeats the price for each and a few entries are off by a tenth of a
+# cent, so one engine speaks for all.
+DATABASES = {"gp2": "GP2-Storage", "gp3": "GP3-Storage", "io1": "PIOPS-Storage", "io2": "PIOPS-Storage-IO2", "standard": "StorageUsage"}
+
 
 def products(profile, service, filters):
     command = ["aws", "--profile", profile, "--region", "us-east-1", "--output", "json", "--no-cli-pager", "pricing", "get-products",
@@ -62,8 +67,13 @@ def main():
         for attributes, terms in products(sys.argv[1], "AmazonEC2", {"productFamily": "Storage", "volumeApiName": kind}):
             if re.fullmatch(rf"([A-Z0-9]+-)?EBS:VolumeUsage{re.escape(suffix)}", attributes["usagetype"]):
                 put(attributes, "volume/" + kind, price(terms, "GB-Mo|GB-month"))
+    for attributes, terms in products(sys.argv[1], "AmazonRDS", {"productFamily": "Database Storage", "databaseEngine": "PostgreSQL"}):
+        for kind, usage in DATABASES.items():
+            for layout, prefix in {"single": "", "multi": "Multi-AZ-"}.items():
+                if re.fullmatch(rf"([A-Z0-9]+-)?RDS:{prefix}{usage}", attributes["usagetype"]):
+                    put(attributes, f"database/{layout}/{kind}", price(terms, "GB-Mo"))
     names = {n for r in regions.values() for n in r}
-    if len(regions) < 30 or len(names) != len(HOURLY) + len(VOLUMES):
+    if len(regions) < 30 or len(names) != len(HOURLY) + len(VOLUMES) + 2 * len(DATABASES):
         sys.exit("the price list holds less than expected")
     for region, prices in sorted(regions.items()):
         if names - set(prices):

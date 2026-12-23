@@ -14,11 +14,16 @@ import (
 // unless the caller is denied kms:Decrypt. bornage drops them, but the role
 // should not be able to read them by other means either.
 func Policy(ops []*Op, regions []string) ([]byte, error) {
-	actions := make([]string, 0, len(ops))
+	var actions, global []string
 	for _, op := range ops {
-		actions = append(actions, op.Actions()...)
+		if op.Global {
+			global = append(global, op.Actions()...)
+		} else {
+			actions = append(actions, op.Actions()...)
+		}
 	}
 	slices.Sort(actions)
+	slices.Sort(global)
 	type statement struct {
 		Sid       string         `json:"Sid"`
 		Effect    string         `json:"Effect"`
@@ -26,12 +31,18 @@ func Policy(ops []*Op, regions []string) ([]byte, error) {
 		Resource  string         `json:"Resource"`
 		Condition map[string]any `json:"Condition,omitempty"`
 	}
+	var statements []statement
 	s := statement{Sid: "BornageReadInventory", Effect: "Allow", Action: slices.Compact(actions), Resource: "*"}
 	if len(regions) > 0 {
 		slices.Sort(regions)
 		s.Condition = map[string]any{"StringEquals": map[string]any{"aws:RequestedRegion": slices.Compact(regions)}}
 	}
-	statements := []statement{s}
+	if len(actions) > 0 {
+		statements = append(statements, s)
+	}
+	if len(global) > 0 { // these have no Region to limit
+		statements = append(statements, statement{Sid: "BornageReadGlobal", Effect: "Allow", Action: slices.Compact(global), Resource: "*"})
+	}
 	if slices.ContainsFunc(ops, func(op *Op) bool { return op.Service == "lambda" }) {
 		statements = append(statements, statement{Sid: "BornageHideLambdaVariables", Effect: "Deny", Action: []string{"kms:Decrypt"}, Resource: "*"})
 	}

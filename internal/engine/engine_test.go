@@ -425,6 +425,7 @@ func TestProcessFailures(t *testing.T) {
 		{"echo 'An error occurred (ClusterNotFoundException)' >&2; exit 254", "gone"},
 		{"echo 'Unknown options: --bucket-region, us-east-1' >&2; exit 252", "unsupported_tool"},
 		{"echo 'Unable to locate credentials' >&2; exit 253", "credentials_missing"},
+		{"echo 'An error occurred (OptInRequiredException) when calling the GetIdleRecommendations operation: Aws account 111111111111 is not registered for recommendation.' >&2; exit 254", "not_enabled"},
 		{"echo 'Could not connect to the endpoint URL' >&2; exit 255", "network_unreachable"},
 		{"/bin/sleep 30 & wait", "deadline_or_cancelled"},
 		{"exec /usr/bin/yes DO_NOT_PRINT", "adapter_output_limit"},

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/caiolombello/bornage/internal/catalog"
 	"github.com/caiolombello/bornage/internal/config"
 	"github.com/caiolombello/bornage/internal/report"
 )
@@ -72,6 +73,9 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (
 			starts = append(starts, n)
 		}
 	}
+	if len(starts) > 1 { // a role is often named after the function that uses it
+		starts = slices.DeleteFunc(starts, func(n node) bool { return n.kind == "role" })
+	}
 	if len(starts) > 1 {
 		res.Error = problem("ambiguous_id")
 		return finish()
@@ -79,7 +83,8 @@ func (e *Engine) Trace(ctx context.Context, targets []config.Target, in Trace) (
 	if len(starts) == 0 {
 		// Absence only means something when every read was complete.
 		res.Error = problem("not_found")
-		if len(res.Sources) > 0 {
+		// An ID of EC2 or a type that is named cannot be a role that was not read.
+		if role := m[1] == "role" || (m[1] == "" && !catalog.IsID(m[2])); len(res.Sources) > 0 || (role && slices.ContainsFunc(g.reads, declined)) {
 			res.Error = problem("search_incomplete")
 		}
 		return finish()
@@ -100,7 +105,23 @@ func (g *graph) account(res *report.Result) {
 			res.Truncated = []string{"source"}
 		}
 	}
-	res.Sources = notable(g.reads)
+	res.Sources = notable(slices.DeleteFunc(slices.Clone(g.reads), declined))
+	for _, s := range g.reads {
+		if declined(s) {
+			res.Note = strings.TrimSpace(res.Note + " " + optionalNotes[s.Operation+" "+s.Error.Code])
+		}
+	}
+}
+
+const (
+	roleDetails = "iam get-account-authorization-details"
+	idleReads   = "compute-optimizer get-idle-recommendations"
+)
+
+var optionalNotes = map[string]string{
+	roleDetails + " access_denied": "What IAM roles allow was not read, because that needs iam:GetAccountAuthorizationDetails. bornage policy --optional includes it.",
+	idleReads + " access_denied":   "What AWS Compute Optimizer calls idle was not read, because that needs compute-optimizer:GetIdleRecommendations. bornage policy --optional includes it.",
+	idleReads + " not_enabled":     "What AWS Compute Optimizer calls idle was not read, because this account has not turned it on. AWS does not charge for it.",
 }
 
 // outside maps ID prefixes of default route targets that bornage does not

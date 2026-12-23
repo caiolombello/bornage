@@ -44,7 +44,7 @@ func (r *read) filter(s string) error {
 }
 
 func ordered(f *catalog.Field) bool {
-	return !f.List && (f.Kind == catalog.Number || f.Kind == catalog.Time)
+	return !f.List && (f.IsNumber() || f.IsTime())
 }
 
 func names(op *catalog.Op, keep func(*catalog.Field) bool) []string {
@@ -70,7 +70,7 @@ func (r *read) addWhere(name, op, text string) bool {
 	case !equality && (!ordered(f) || text == ""):
 		return false
 	case text == "":
-	case f.Kind == catalog.Time && !r.sql:
+	case f.IsTime() && !r.sql:
 		var ok bool
 		if c.value, c.end, ok = span(text); !ok {
 			return false

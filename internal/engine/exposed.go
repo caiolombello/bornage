@@ -42,6 +42,7 @@ const (
 	bucketPolicy = "s3api get-bucket-policy-status"
 	bucketACL    = "s3api get-bucket-acl"
 	targetHealth = "elbv2 describe-target-health"
+	functionList = "lambda list-functions"
 )
 
 // Data that anyone can copy comes first, then what the network lets in.
@@ -52,12 +53,12 @@ var exposedRules = []exposedRule{
 	{node: "db_snapshot", needs: []string{"rds describe-db-snapshot-attributes"}, find: shared("db_snapshot", "is_public")},
 	{node: "db_cluster_snapshot", needs: []string{"rds describe-db-cluster-snapshot-attributes"}, find: shared("db_cluster_snapshot", "is_public")},
 	{node: "db_instance", needs: append([]string{"rds describe-db-instances"}, network[1:]...), find: (*exposure).databases},
-	{node: "instance", needs: network, helps: owners[:1], find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("instance") }},
+	{node: "instance", needs: network, helps: []string{owners[0], roleDetails}, find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("instance") }},
 	{node: "network_interface", needs: network, helps: owners[1:], find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("network_interface") }},
 	{node: "load_balancer", needs: append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...), find: (*exposure).loadBalancers},
 	{node: "load_balancer_target", needs: append([]string{"elbv2 describe-target-groups", "elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...),
-		helps: []string{network[0], owners[0]}, later: []string{targetHealth}, find: (*exposure).targets},
-	{node: "function", needs: []string{"lambda list-function-url-configs"}, find: (*exposure).functions},
+		helps: []string{network[0], owners[0], functionList, roleDetails}, later: []string{targetHealth}, find: (*exposure).targets},
+	{node: "function", needs: []string{"lambda list-function-url-configs"}, helps: []string{functionList, roleDetails}, find: (*exposure).functions},
 	{node: "eks_cluster", needs: []string{"eks describe-cluster"}, find: (*exposure).clusters},
 	{node: "resource_policy", needs: []string{"accessanalyzer list-analyzers", "accessanalyzer list-findings"}, find: (*exposure).policies},
 	{node: "security_group", needs: network, whole: true, find: (*exposure).openGroups},
@@ -127,6 +128,7 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (
 			x.index[node{kind, row[0].Value.(string)}] = row
 		}
 	}
+	x.readAccess()
 	for _, r := range rules {
 		usable, complete := true, true
 		for _, name := range r.needs {
@@ -146,6 +148,12 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (
 	if x.noAnalyzer {
 		res.Note += analyzerNote
 	}
+	for i, r := range x.found {
+		x.found[i] = x.withRole(r)
+	}
+	if slices.ContainsFunc(x.found, func(r report.Record) bool { return r.Get("role") != nil }) {
+		res.Note += accessNote
+	}
 	x.g.reads = x.order
 	x.g.account(&res)
 	return res, x.found
@@ -162,6 +170,64 @@ type exposure struct {
 	order      []report.Source          // the same, in the order they were read
 	found      []report.Record
 	noAnalyzer bool
+	access     map[string]string // by role
+}
+
+const (
+	fullAccess  = "full"
+	fullBounded = "full_within_boundary"
+	notFull     = "not_full"
+	accessNote  = " role_access is full when a policy of the role allows every action on every resource. not_full can still be a lot, and empty means not known."
+)
+
+func (x *exposure) readAccess() {
+	x.access = map[string]string{}
+	for _, row := range x.g.rows["role"] {
+		access := notFull
+		if row.Get("full_access_inline") == true || len(texts(row.Get("full_access_policies"))) > 0 {
+			access = fullAccess
+			if row.Get("permissions_boundary") == true {
+				access = fullBounded
+			}
+		}
+		x.access[row[0].Value.(string)] = access
+	}
+}
+
+// withRole adds which role someone gets who takes over the resource.
+func (x *exposure) withRole(r report.Record) report.Record {
+	id, kinds := r.Get("id").(string), []string{r.Get("type").(string)}
+	if kinds[0] == "load_balancer_target" {
+		kinds = []string{"instance", "function"}
+	}
+	for _, kind := range kinds {
+		if kind == "function" {
+			name, _ := (&catalog.Field{Kind: catalog.ARNName}).Check(id)
+			id = fmt.Sprint(name)
+		}
+		if kind != "instance" && kind != "function" {
+			continue
+		}
+		for _, ed := range x.g.out[node{kind, id}] {
+			if ed.to.kind == "role" {
+				return held(r, ed.to.id, x.access[ed.to.id])
+			}
+		}
+	}
+	return r
+}
+
+// held fills in the role and what it may do. Empty means not known.
+func held(r report.Record, role, access string) report.Record {
+	for i := range r {
+		if r[i].Name == "role" && role != "" {
+			r[i].Value = role
+		}
+		if r[i].Name == "role_access" && access != "" {
+			r[i].Value = access
+		}
+	}
+	return r
 }
 
 func (x *exposure) load(ops []*catalog.Op, only func(op, value string) bool) [][]report.Record {
@@ -198,7 +264,8 @@ func reachable(kind, id string, name any, why string, r reach) report.Record {
 		return v
 	}
 	return report.Record{{Name: "type", Value: kind}, {Name: "id", Value: id}, {Name: "name", Value: name}, {Name: "why", Value: why},
-		{Name: "ports", Value: list(r.ports)}, {Name: "public_ips", Value: list(r.addresses)}, {Name: "security_group_ids", Value: list(r.groups)}}
+		{Name: "ports", Value: list(r.ports)}, {Name: "public_ips", Value: list(r.addresses)}, {Name: "security_group_ids", Value: list(r.groups)},
+		{Name: "role", Value: nil}, {Name: "role_access", Value: nil}}
 }
 
 // shared lists the rows that a flag marks as shared with everyone.

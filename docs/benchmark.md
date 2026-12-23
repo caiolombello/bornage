@@ -4,15 +4,15 @@ Synthetic data, one Linux x86_64 machine with 16 CPUs, median of 20 runs on 2026
 
 | 100 instances | Output | Time |
 | --- | ---: | ---: |
-| AWS CLI, full JSON | 401,230 bytes | 13.5 ms |
-| AWS CLI, hand-written `--query` for the same three fields | 10,640 bytes | 9.6 ms |
-| `bornage aws` | 9,635 bytes | 21.8 ms |
-| `bornage aws --count-by instance_state` | 404 bytes | 21.5 ms |
+| AWS CLI, full JSON | 406,570 bytes | 13.2 ms |
+| AWS CLI, hand-written `--query` for the same three fields | 10,640 bytes | 9.8 ms |
+| `bornage aws` | 9,635 bytes | 22.4 ms |
+| `bornage aws --count-by instance_state` | 404 bytes | 22.3 ms |
 
 | What uses one security group | Output | Time |
 | --- | ---: | ---: |
-| AWS CLI, full JSON of the same 32 calls, one after another | 648,941 bytes | 132.7 ms |
-| `bornage trace` | 1,517 bytes | 48.6 ms |
+| AWS CLI, full JSON of the same 33 calls, one after another | 668,279 bytes | 145.0 ms |
+| `bornage trace` | 1,652 bytes | 48.9 ms |
 
 ## What this shows
 

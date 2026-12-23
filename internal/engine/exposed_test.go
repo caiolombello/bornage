@@ -35,7 +35,7 @@ func TestExposed(t *testing.T) {
 	}
 	a, _ := json.Marshal(listed(res))
 	b, _ := json.Marshal(want)
-	if string(a) != string(b) || len(res.NotChecked) > 0 || res.Note != exposedNote {
+	if string(a) != string(b) || len(res.NotChecked) > 0 || res.Note != exposedNote+accessNote {
 		t.Errorf("got %s %v\nwant %s", a, res.NotChecked, b)
 	}
 	if data, _ := json.Marshal(rep); strings.Contains(string(data), fixture.Secret) {
@@ -85,7 +85,7 @@ func fill(projection, rows string, more bool) []byte {
 	for i := range list {
 		row := map[string]any{"_owner": "111111111111"}
 		for i := range catalog.Ops {
-			if op := &catalog.Ops[i]; Projection(op, allFields(op)) == projection {
+			if op := &catalog.Ops[i]; Projection(op, allFields(op)) == projection || Projection(op, graphFields(op)) == projection {
 				for _, f := range op.Fields {
 					if f.Arg == "" {
 						row[f.Name] = nil
@@ -98,9 +98,15 @@ func fill(projection, rows string, more bool) []byte {
 		}
 		list[i] = row
 	}
-	var out any = map[string]any{"rows": list, "more": more}
+	among := []any{} // everything a row names passes
+	for _, row := range list {
+		if names, ok := row["full_access_policies"].([]any); ok {
+			among = append(among, names...)
+		}
+	}
+	var out any = map[string]any{"rows": list, "more": more, "among_full_access_policies": among}
 	if list == nil {
-		out = map[string]any{"rows": []any{}, "more": more}
+		out = map[string]any{"rows": []any{}, "more": more, "among_full_access_policies": among}
 	}
 	if strings.HasPrefix(projection, "{rows:Reservations") {
 		out = map[string]any{"rows": []any{map[string]any{"_owner": "111111111111", "_items": list}}, "more": more}

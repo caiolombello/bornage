@@ -91,7 +91,13 @@ func Projection(op *catalog.Op, fields []*catalog.Field) string {
 	if op.Group != "" {
 		items = op.Group + "[].{_owner:" + op.Owner + ",_items:" + items + "}"
 	}
-	return "{rows:" + items + ",more:NextToken!=`null`}"
+	among := ""
+	for _, f := range fields {
+		if f.Among != "" {
+			among += ",among_" + f.Name + ":" + f.Among
+		}
+	}
+	return "{rows:" + items + ",more:" + cmp.Or(op.More, "NextToken!=`null`") + among + "}"
 }
 
 // readAWS runs one operation, once or once per set of arguments its steps
@@ -160,6 +166,9 @@ func (e *Engine) call(ctx context.Context, t config.Target, r read, extra []stri
 		return nil, false, "invalid_response"
 	}
 	rows := reply.Rows
+	if !narrow(data, rows, r.fields) {
+		return nil, false, "invalid_response"
+	}
 	if r.op.Owner != "" {
 		for _, row := range rows {
 			if owner(row["_owner"]) != t.Account {
@@ -184,6 +193,39 @@ func (e *Engine) call(ctx context.Context, t config.Target, r read, extra []stri
 		}
 	}
 	return accept(rows, *reply.More, r, args)
+}
+
+// narrow keeps the values of a field that the answer also lists elsewhere, see
+// catalog.Field.Among.
+func narrow(data []byte, rows []map[string]any, fields []*catalog.Field) bool {
+	for _, f := range fields {
+		if f.Among == "" {
+			continue
+		}
+		var reply map[string]any
+		if !decode(data, &reply) {
+			return false
+		}
+		list, ok := reply["among_"+f.Name].([]any)
+		if !ok {
+			return false
+		}
+		among := map[string]bool{}
+		for _, v := range list {
+			if s, ok := v.(string); ok {
+				among[s] = true
+			}
+		}
+		for _, row := range rows {
+			if values, ok := row[f.Name].([]any); ok {
+				row[f.Name] = slices.DeleteFunc(values, func(v any) bool {
+					s, ok := v.(string)
+					return ok && !among[s] // anything else is for the validation to refuse
+				})
+			}
+		}
+	}
+	return true
 }
 
 // accept validates the rows of one call, after adding what the answer leaves

@@ -20,7 +20,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 CAP = 10000  # engine.sourceLimit
@@ -70,6 +70,25 @@ def answer(state, action, params):
     if action == "DescribeDBInstances":
         return xml(action, f"<DBInstances><DBInstance><DBInstanceIdentifier>db</DBInstanceIdentifier><DBInstanceArn>arn:aws:rds:us-east-1:{ACCOUNT}:db:db</DBInstanceArn>"
                    "<Engine>postgres</Engine><EngineVersion>13.9</EngineVersion></DBInstance></DBInstances>")
+    if action == "GetAccountAuthorizationDetails":  # policies are URL-encoded, and here on another page than the role that has them
+        assert (params["Filter.member.1"], params["Filter.member.2"]) == ("Role", "LocalManagedPolicy"), params
+        ids, token = page(state, params, "MaxItems", 100)
+        iam = f"arn:aws:iam::{ACCOUNT}:"
+        document = quote(json.dumps({"Version": "2012-10-17", "Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}))
+        attached = f"<member><PolicyName>all</PolicyName><PolicyArn>{iam}policy/all</PolicyArn></member>"
+        inline = f"<member><PolicyName>own</PolicyName><PolicyDocument>{document}</PolicyDocument></member>"
+        roles = "".join(f"<member><RoleName>r{i:05}</RoleName><Arn>{iam}role/r{i:05}</Arn><Path>/</Path><RoleId>x</RoleId><CreateDate>2026-01-02T03:04:05Z</CreateDate>"
+                        f"<AttachedManagedPolicies>{attached if i == 0 else ''}</AttachedManagedPolicies><RolePolicyList>{inline if i == 1 else ''}</RolePolicyList><InstanceProfileList/></member>" for i in ids)
+        policies = "" if token else (f"<member><PolicyName>all</PolicyName><Arn>{iam}policy/all</Arn><PolicyVersionList><member><VersionId>v1</VersionId><IsDefaultVersion>true</IsDefaultVersion>"
+                                     f"<Document>{document}</Document></member></PolicyVersionList></member>")
+        return xml(action, f"<RoleDetailList>{roles}</RoleDetailList><Policies>{policies}</Policies><IsTruncated>{'true' if token else 'false'}</IsTruncated>" + (f"<Marker>{token}</Marker>" if token else ""))
+    if action == "GetIdleRecommendations":
+        if not state["items"]:
+            return 400, json.dumps({"__type": "OptInRequiredException", "message": f"Aws account {ACCOUNT} is not registered for recommendation."})
+        assert params["maxResults"] == 100, params
+        rows = [{"resourceArn": f"arn:aws:ec2:us-east-1:{ACCOUNT}:volume/vol-{i:017x}", "accountId": ACCOUNT, "resourceType": "EBSVolume", "finding": "Idle", "lookBackPeriodInDays": 14.0,
+                 "savingsOpportunity": {"estimatedMonthlySavings": {"currency": "USD", "value": 1.239}}} for i in range(min(100, state["items"]))]
+        return json.dumps({"idleRecommendations": rows, **({"nextToken": "more"} if state["items"] > 100 else {})})
     if action == "DescribeClusterVersions":
         assert params["query"].get("includeAll") == ["true"], params
         return json.dumps({"clusterVersions": [{"clusterVersion": "1.35", "versionStatus": "STANDARD_SUPPORT", "endOfStandardSupportDate": 1577836800, "endOfExtendedSupportDate": 1609459200}]})
@@ -120,7 +139,7 @@ def answer(state, action, params):
         everyone = '<Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="Group"><URI>http://acs.amazonaws.com/groups/global/AllUsers</URI></Grantee>'
         return f"<AccessControlPolicy><Owner><ID>o</ID></Owner><AccessControlList><Grant>{everyone}<Permission>READ</Permission></Grant></AccessControlList></AccessControlPolicy>"
     if action == "ListFunctions":
-        return json.dumps({"Functions": [{"FunctionName": f"f{i}"} for i in range(state["items"])]})
+        return json.dumps({"Functions": [{"FunctionName": f"f{i}", "FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:f{i}", "Role": f"arn:aws:iam::{ACCOUNT}:role/f{i}"} for i in range(state["items"])]})
     if action == "ListFunctionUrlConfigs":
         return json.dumps({"FunctionUrlConfigs": [{"FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:{params['names'][0]}", "AuthType": "NONE"}]})
     if action in ("DescribeDBSnapshots", "DescribeDBClusterSnapshots"):
@@ -321,6 +340,24 @@ def main():
             got = [r[k] for k in ("instance_ids", "ip_addresses", "function_names", "ports", "states")]
             return code == 0 and got == [["i-00000000000000001"], ["10.0.0.9"], ["f0"], ["80", "8080"], ["healthy"]], f"exit {code}, error {error}, {got}"
 
+        def roles():
+            """What a role may do, from policies that arrive two pages later."""
+            _, result, error, code, calls = run(home, real, ["aws", "-t", "lab", "iam", "get-account-authorization-details", "--limit", "3"], items=2500)
+            got = [(r["role_name"], r["full_access_policies"], r["full_access_inline"]) for r in result["records"]]
+            return (code == 0 and calls["GetAccountAuthorizationDetails"] == 3 and result["observed"] == 2500 and
+                    got == [("r00000", ["all"], False), ("r00001", [], True), ("r00002", [], False)]), f"exit {code}, error {error}, {got}"
+
+        def idle():
+            _, result, error, code, _ = run(home, real, ["unused", "-t", "lab", "idle"], items=2)
+            got = [(r["id"][-2:], r["monthly_usd"], r["why"]) for r in result["records"]]
+            why = "AWS Compute Optimizer found it idle over 14 days"
+            return code == 0 and got == [("00", 1.24, why), ("01", 1.24, why)], f"exit {code}, error {error}, {got}"
+
+        def idle_is_off():
+            """An account that never turned Compute Optimizer on."""
+            _, result, error, code, _ = run(home, real, ["unused", "-t", "lab", "idle"], items=0)
+            return code == 0 and result["not_checked"] == ["idle"] and "not turned it on" in result["note"], f"exit {code}, error {error}, {result['note']}"
+
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
                  for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
@@ -330,9 +367,11 @@ def main():
             ("ecs describe-clusters", CALLS + 5, CALLS + 5, False), ("ecs describe-services", 12, 144, False),
             ("eks describe-cluster", 5, 5, False), ("eks describe-nodegroup", 5, 5, False), ("s3api list-buckets", 5, 5, False),
             ("s3api get-public-access-block", CALLS + 5, CALLS, True), ("s3api get-bucket-policy-status", 5, 5, False), ("s3api get-bucket-acl", 5, 5, False),
-            ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False))]
+            ("s3control get-public-access-block", 5, 1, False), ("ec2 describe-snapshots", 5, 5, False), ("ec2 describe-instance-image-metadata", 5, 5, False),
+            ("iam get-account-authorization-details", CAP + 500, CAP, True), ("compute-optimizer get-idle-recommendations", 100, 100, False),
+            ("compute-optimizer get-idle-recommendations", 105, 100, True))]
         cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog]
-        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ())]
+        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ())]
         cases = [c for c in cases if all(word in f"{c[0].__name__} {c[1]}" for word in sys.argv[1:])]
         failed = 0
         with ThreadPoolExecutor(max(2, os.cpu_count() // 3)) as pool:

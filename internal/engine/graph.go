@@ -34,7 +34,10 @@ type address struct{ vpc, ip string }
 
 // graphExtra names fields that carry no reference but are needed to judge one.
 var graphExtra = map[string][]string{
-	"volume": {"name", "volume_type", "size"}, "load_balancer": {"type"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id", "private_ip_addresses", "ipv6_addresses"},
+	"volume": {"name", "volume_type", "size"}, "load_balancer": {"type"},
+	"instance": {"name", "instance_state", "state_changed_at", "iam_instance_profile_arn"}, "role": {"instance_profile_arns"},
+	"db_instance": {"status", "db_cluster_identifier", "engine", "multi_az", "storage_type", "allocated_storage"}, "db_cluster": {"status", "engine"},
+	"idle_resource": {"resource_type", "finding", "look_back_days", "monthly_savings_usd"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id", "private_ip_addresses", "ipv6_addresses"},
 	"security_group": {"group_name", "owner_id"}, "internet_gateway": {"name", "owner_id"},
 	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"}, "certificate": {"domain_name", "in_use"},
 	"target_health": {"ip_addresses"},
@@ -68,7 +71,15 @@ func graphOps() []*catalog.Op {
 }
 
 // TraceOperations returns what trace and unused read, for policy generation.
-func TraceOperations() []*catalog.Op { return graphOps() }
+func TraceOperations() []*catalog.Op {
+	ops := graphOps()
+	for _, op := range unusedOps(unusedRules) {
+		if !slices.Contains(ops, op) {
+			ops = append(ops, op)
+		}
+	}
+	return ops
+}
 
 func (e *Engine) graph(ctx context.Context, t config.Target, ops []*catalog.Op) *graph {
 	rows, sources := e.readAll(ctx, t, ops, graphFields)
@@ -101,7 +112,25 @@ func newGraph(ops []*catalog.Op, rows [][]report.Record, sources []report.Source
 		g.linkMainRouteTables()
 	}
 	g.linkAddressTargets()
+	g.linkInstanceProfiles()
 	return g
+}
+
+// linkInstanceProfiles connects an instance to the role in its instance
+// profile, which often has the same name but does not have to.
+func (g *graph) linkInstanceProfiles() {
+	roles := map[string]node{}
+	for _, row := range g.rows["role"] {
+		for _, arn := range texts(row.Get("instance_profile_arns")) {
+			roles[arn] = node{"role", row[0].Value.(string)}
+		}
+	}
+	for _, row := range g.rows["instance"] {
+		arn, _ := row.Get("iam_instance_profile_arn").(string)
+		if role, ok := roles[arn]; ok {
+			g.link(edge{node{"instance", row[0].Value.(string)}, role, "iam_instance_profile_arn", false})
+		}
+	}
 }
 
 // linkAddressTargets finds the interface behind a target that is registered
@@ -274,6 +303,13 @@ func checkTypes(types, valid []string) error {
 // read would cost an agent more than the answer.
 func notable(sources []report.Source) []report.Source {
 	return slices.DeleteFunc(sources, func(s report.Source) bool { return s.Error == nil && !s.Truncated })
+}
+
+// declined tells whether an optional read is missing because the operator did
+// not grant it or did not turn on the service. That is a choice, not a failure.
+func declined(s report.Source) bool {
+	op := catalog.Find(s.Operation)
+	return op != nil && op.Optional && s.Error != nil && (s.Error.Code == "access_denied" || s.Error.Code == "not_enabled")
 }
 
 // walk is a breadth-first search, so each resource appears once per

@@ -20,8 +20,9 @@ COMMON = {"account_id", "region"}
 MODELS = {"s3api": "s3"}  # AWS CLI service names that are not the model name
 ACTIONS = {"s3 ListBuckets": "ListAllMyBuckets", "s3 GetPublicAccessBlock": "GetBucketPublicAccessBlock",
            "s3control GetPublicAccessBlock": "GetAccountPublicAccessBlock"}  # IAM actions not named after the operation
+ALL = {"Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}  # the AWS CLI decodes policy documents
 WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "CidrIpv6": "::/0", "DestinationCidrBlock": "0.0.0.0/0", "Description": "ELB net/x/1",
-         "ImageOwnerAlias": "amazon", "AttributeName": "restore"}
+         "ImageOwnerAlias": "amazon", "AttributeName": "restore", "currency": "USD", "Document": ALL, "PolicyDocument": ALL}
 # Members that hold more than one kind of value. The fields only need to match one.
 VARIANTS = [{"GatewayId": "igw-x", "URI": "http://acs.amazonaws.com/groups/global/AllUsers", "Id": "i-x", "LifecycleSupportName": "x-standard-support"},
             {"GatewayId": "vpce-x", "URI": "http://acs.amazonaws.com/groups/global/AuthenticatedUsers", "Id": "10.0.0.1", "LifecycleSupportName": "x-extended-support"},
@@ -112,7 +113,9 @@ def main():
         if op["Unpaged"] != (pages is None):
             errors.append(f"{label}: Unpaged does not match the API")
         elif op["Unpaged"]:
-            pass
+            token = next((m for m in operation.output_shape.members if m.lower() == "nexttoken"), None)
+            if token and op["More"] != token + "!=`null`":
+                errors.append(f"{label}: More does not notice {token}")
         elif "limit_key" not in pages or (op["Group"] or op["Items"]) not in ([result] if isinstance(result, str) else result):
             errors.append(f"{label}: --max-items or --page-size does not apply to the projected list")
         limit = pages and operation.input_shape.members[pages["limit_key"]].metadata.get("max")
@@ -138,6 +141,8 @@ def main():
             value = row[field["Name"]]
             if value in (None, []) or ((field["List"] and not field["Comma"]) != isinstance(value, list)):
                 errors.append(f"{label}: {field['Name']} is empty or has the wrong shape")
+            if field["Among"] and jmespath.search(field["Among"], sample(operation.output_shape))[0] != "x":
+                errors.append(f"{label}: {field['Name']} is compared with nothing")
             if field["Enum"] and set(field["Enum"]) - set(enum(item, field["Path"])):
                 errors.append(f"{label}: {field['Name']} accepts values AWS does not define")
         if op["Service"] == "acm" and op["Extra"][1] != "keyTypes=" + ",".join(item.members["KeyAlgorithm"].enum):

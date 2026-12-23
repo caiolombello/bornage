@@ -99,6 +99,7 @@ func classify(stderr string) string {
 		{"throttled", []string{"throttling", "requestlimitexceeded", "toomanyrequests", "rate exceeded", "slowdown"}},
 		{"gone", []string{"clusternotfound", "servicenotfound", "loadbalancernotfound", "listenernotfound", "(resourcenotfoundexception)",
 			"(nosuchbucket)", "snapshotnotfound"}},
+		{"not_enabled", []string{"optinrequired"}},
 		{"unset", []string{"nosuchpublicaccessblockconfiguration", "nosuchbucketpolicy"}},
 		{"profile_not_found", []string{"config profile"}},
 		{"credentials_missing", []string{"unable to locate credentials", "no credential providers", "partial credentials"}},
