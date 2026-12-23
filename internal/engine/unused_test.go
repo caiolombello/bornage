@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caiolombello/bornage/internal/catalog"
 	"github.com/caiolombello/bornage/internal/fixture"
 	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
 	"github.com/caiolombello/bornage/internal/report"
@@ -253,13 +254,16 @@ func TestPricesOfOneTarget(t *testing.T) {
 	for i := range 30 { // more than one type lists by default
 		volumes += fmt.Sprintf(`{"volume_id":"vol-000000%02d","name":null,"volume_type":"gp3","size":%d,"attached_instance_ids":null},`, i, i+1)
 	}
-	volumes += `{"volume_id":"vol-00000098","name":null,"volume_type":"gp9","size":5,"attached_instance_ids":null}],"more":false}`
+	volumes += `{"volume_id":"vol-00000098","name":null,"volume_type":"gp9","size":5,"attached_instance_ids":null},` +
+		`{"volume_id":"vol-00000099","name":null,"volume_type":"gp3","size":null,"attached_instance_ids":null}],"more":false}`
 	e := setup(t, func(_ context.Context, _ string, a ...string) ([]byte, string) {
 		switch {
 		case slices.Contains(a, "sts"):
 			return []byte(caller), ""
 		case slices.Contains(a, "describe-volumes"):
 			return []byte(volumes), ""
+		case slices.Contains(a, "describe-load-balancers"):
+			return []byte(`{"rows":[{"_owner":"arn:aws:elasticloadbalancing:us-east-1:111111111111:loadbalancer/gwy/gate/1","name":"gate","type":"gateway","vpc_id":null,"subnet_ids":null,"security_group_ids":null}],"ids":[],"more":false}`), ""
 		}
 		return []byte(`{"rows":[],"ids":[],"more":false}`), ""
 	})
@@ -268,18 +272,19 @@ func TestPricesOfOneTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := rep.Results[0]
-	// The total covers all 30 known prices, 465 GB at 0.08, not only the listed ones.
-	if len(res.Records) != perType || *res.MonthlyUSD != 37.2 || !strings.Contains(res.Note, "No price is known for 1 of them.") {
+	// The total covers all 30 known volume prices, 465 GB at 0.08, not only
+	// the listed ones, and a gateway load balancer at 9.13.
+	if len(res.Records) != perType+1 || *res.MonthlyUSD != 46.33 || !strings.Contains(res.Note, "No price is known for 2 of them.") {
 		t.Error(len(res.Records), *res.MonthlyUSD, res.Note)
 	}
-	if res.Records[0].Get("monthly_usd") != nil || res.Records[1].Get("monthly_usd") != 2.4 || res.Records[2].Get("monthly_usd") != 2.32 {
-		t.Error("not the dearest first", res.Records[:3])
+	if res.Records[1].Get("monthly_usd") != nil || res.Records[2].Get("monthly_usd") != 2.4 || res.Records[3].Get("monthly_usd") != 2.32 {
+		t.Error("not the dearest first", res.Records[:4])
 	}
 	// A Region without prices still says what is free.
 	targets := pick(t, e, "lab-east")
 	targets[0].Region = "cn-north-1"
 	rep, _ = e.Unused(t.Context(), targets, []string{"volume"})
-	if res := rep.Results[0]; res.Error != nil || *res.MonthlyUSD != 0 || !strings.Contains(res.Note, "for 31 of them") {
+	if res := rep.Results[0]; res.Error != nil || *res.MonthlyUSD != 0 || !strings.Contains(res.Note, "for 32 of them") {
 		t.Error(res.Error, res.Note)
 	}
 }
@@ -306,5 +311,18 @@ func TestPriceTable(t *testing.T) {
 	}
 	if len(prices.Regions) < 30 || prices.AsOf == "" {
 		t.Error(len(prices.Regions), prices.AsOf)
+	}
+}
+
+// A machine registered behind a group that nothing uses is not in use itself.
+func TestTargetsAreNoProofOfUse(t *testing.T) {
+	op := catalog.Find(targetHealth)
+	for _, r := range unusedRules {
+		if r.uses(op) {
+			t.Error(r.node)
+		}
+	}
+	if !refers(op, "load_balancer") {
+		t.Error("the operation no longer refers to a load balancer, so this test proves nothing")
 	}
 }

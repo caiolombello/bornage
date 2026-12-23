@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caiolombello/bornage/internal/config"
 	"github.com/caiolombello/bornage/internal/fixture/fixturetest"
 )
 
@@ -96,8 +97,14 @@ func TestExposedSince(t *testing.T) {
 			return err
 		},
 		ErrFindingsScope: func() error {
-			_, _, err := e.ExposedSince(t.Context(), pick(t, e, "demo-west"), nil, saved)
-			return err
+			for _, other := range []func(*config.Target){func(t *config.Target) { t.Account = "222222222222" }, func(t *config.Target) { t.Region = "us-west-2" }} {
+				targets := pick(t, e, "lab-east")
+				other(&targets[0])
+				if _, _, err := e.ExposedSince(t.Context(), targets, nil, saved); !errors.Is(err, ErrFindingsScope) {
+					return err
+				}
+			}
+			return ErrFindingsScope
 		},
 		ErrFindingsTypes: func() error {
 			_, _, err := e.ExposedSince(t.Context(), pick(t, e, "lab-east"), []string{"bucket"}, saved)
