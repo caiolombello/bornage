@@ -20,3 +20,4 @@ __pycache__/
 /sandbox/policy.json
 /sandbox/exposed/policy.json
 /sandbox/exposed/function.zip
+/sandbox/eks/kube-*

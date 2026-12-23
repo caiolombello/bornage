@@ -511,12 +511,14 @@ func TestScannerProfile(t *testing.T) {
 	}
 }
 
-// The profile of a target opens its own registry, and no other one.
+// The profile of a target opens its own registry and the one where AWS keeps
+// the images of EKS in the same Region, and no other one.
 func TestScanSignsInToTheTarget(t *testing.T) {
 	const other = "222222222222.dkr.ecr.us-east-1.amazonaws.com/app"
 	image := func(name, repository string) string { return runs(name, "n", repository+":1", repository+"@"+digestA) }
-	k := kubernetes{"nodes": oneNode, "pods": strings.Join([]string{image("a", fixture.Registry+"/app"), image("b", other), image("c", strings.Replace(fixture.Registry, "us-east-1", "sa-east-1", 1)+"/app"), image("d", "r.example/app")}, ",")}
-	for cluster, want := range map[string]int{"platform": 1, "plain": 0} {
+	k := kubernetes{"nodes": oneNode, "pods": strings.Join([]string{image("a", fixture.Registry+"/app"), image("b", other), image("c", strings.Replace(fixture.Registry, "us-east-1", "sa-east-1", 1)+"/app"), image("d", "r.example/app"),
+		image("e", "602401143452.dkr.ecr.us-east-1.amazonaws.com/eks/coredns"), image("f", "602401143452.dkr.ecr.sa-east-1.amazonaws.com/eks/coredns"), image("g", "877085696533.dkr.ecr.us-east-1.amazonaws.com/eks/coredns")}, ",")}
+	for cluster, want := range map[string]int{"platform": 2, "plain": 0} {
 		inside, signed := k.run(t, estate{}), 0
 		e := setupOn(t, func(ctx context.Context, tool string, a ...string) ([]byte, string) {
 			switch {
@@ -528,7 +530,7 @@ func TestScanSignsInToTheTarget(t *testing.T) {
 				return []byte(`{"Version":"0.77.0","VulnerabilityDB":{"UpdatedAt":"2026-10-05T06:00:00Z"}}`), ""
 			}
 			if slices.ContainsFunc(scannerEnv(ctx), func(s string) bool { return strings.HasPrefix(s, "AWS_PROFILE=") }) {
-				if signed++; a[len(a)-1] != fixture.Registry+"/app@"+digestA {
+				if signed++; !slices.Contains([]string{fixture.Registry + "/app@" + digestA, "602401143452.dkr.ecr.us-east-1.amazonaws.com/eks/coredns@" + digestA}, a[len(a)-1]) {
 					t.Error(cluster, "signed in for", a[len(a)-1])
 				}
 			}

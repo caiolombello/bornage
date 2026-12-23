@@ -10,6 +10,7 @@ The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left
 
 ## Under consideration
 
+- **VPC Block Public Access.** An account can block internet gateways for all its VPCs. `exposed` and `to_internet` do not see it, so they list what nobody can reach. It takes two more reads, for the setting and for its exclusions.
 - **Old access keys.** `iam list-access-keys` shows their age, one call per user. IAM belongs to the whole account while a target is one Region, so several targets would repeat the same answer. The account used for the live checks has no IAM users to compare with.
 
 ## Checked so far
@@ -22,11 +23,21 @@ Version 0.6.0 added three. The support dates of 61 database engine versions and 
 
 Version 0.7.0 added two. In both Regions all forty-three operations matched the raw answers, again with an administrator role. A separate calculation from the raw policies agreed on which of the 52 roles allow everything. AWS validated the policy with the optional actions, but bornage has not run with that policy alone. The account had no idle recommendations, no stopped resources and nothing open with a role, so those findings have only been tested with synthetic data.
 
-Version 0.8.0 added two AWS operations and 19 kinds of Kubernetes objects. In both Regions all forty-five AWS operations matched the raw answers. The account has no classic load balancer and no EKS cluster, so those two have only run against synthetic data and the fake AWS.
+Version 0.8.0 added two AWS operations and 19 kinds of Kubernetes objects. In both Regions all forty-five AWS operations matched the raw answers. The account had no classic load balancer and no EKS cluster then. Both were read in the check of 0.9.0.
 
-The kinds were compared field by field with a real Kubernetes API server in a local [kind](https://kind.sigs.k8s.io) cluster, by a separate calculation from the raw objects. bornage signed in as a service account that held only the ClusterRole from `bornage policy --kubernetes`. CI repeats this on every change. Gateways and routes were checked once by hand. The join between a cluster and AWS, which needs a real EKS cluster, has only been tested with synthetic data.
+The kinds were compared field by field with a real Kubernetes API server in a local [kind](https://kind.sigs.k8s.io) cluster, by a separate calculation from the raw objects. bornage signed in as a service account that held only the ClusterRole from `bornage policy --kubernetes`. CI repeats this on every change. Gateways and routes were checked once by hand. The join between a cluster and AWS was checked with 0.9.0.
 
-Version 0.9.0 added three AWS operations, one kind, and lookups in ECR and EKS. The reports of a real Trivy Operator 0.37.0 in the kind cluster were compared field by field, and the counts of `vulnerable` with a separate calculation from the raw reports. `--scan` ran there with Trivy 0.77.0, and once with 0.72.0, against public registries, and against a private one on the same machine with the sign-ins of Docker and Podman. The account has no EKS cluster and no image in ECR. So insights, installed add-ons, Amazon Inspector, basic scanning, images for several platforms in ECR and pulling from ECR have only been tested with synthetic data, the first five also with the real AWS CLI against the fake AWS.
+Version 0.9.0 added three AWS operations, one kind, and lookups in ECR and EKS. The reports of a real Trivy Operator 0.37.0 in the kind cluster were compared field by field, and the counts of `vulnerable` with a separate calculation from the raw reports. `--scan` ran there with Trivy 0.77.0, and once with 0.72.0, against public registries, and against a private one on the same machine with the sign-ins of Docker and Podman.
+
+A [temporary EKS cluster](../sandbox/eks/main.tf) with one node followed the same day. bornage signed in with roles that held only what `bornage policy`, with and without `--optional`, and `bornage policy --kubernetes` print:
+
+- All forty-eight AWS operations matched the raw answers, in one Region. Without `--optional` the three optional ones were denied, and `trace` said which.
+- `trace` was compared with a separate calculation from raw `kubectl` and AWS CLI answers: for each of the seven workloads, and back from the load balancer, the instance and two roles. That covers the classic load balancer, the endpoints, the node, EKS Pod Identity and the annotation for IRSA. A wrong `eks_cluster` left the roles of EKS Pod Identity out and said why.
+- `exposed` listed the open service, its workload and the node behind the load balancer. The account blocks internet gateways for every VPC, so nothing could really get in: `exposed` does not see that block.
+- `outdated` listed the one add-on that was installed behind the default. All seven insights passed, so one that warns has only been tested with synthetic data.
+- `--scan` examined the images of the EKS add-ons, which showed that it could not sign in to their registry before. Three images without any package stayed `not_verified`.
+
+The account has no image in ECR of its own. So Amazon Inspector, basic scanning and images for several platforms in ECR have only been tested with synthetic data and with the real AWS CLI against the fake AWS. The load balancers that the AWS Load Balancer Controller makes, Gateways in front of AWS, managed node groups and Fargate have not been checked in a real cluster.
 
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
@@ -47,7 +58,7 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 - CloudWatch covers metric alarms only, not composite or log alarms.
 - An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, target groups, clusters, buckets, functions, database snapshots or batches.
 - S3 shows whether a bucket is public, not its encryption, versioning or the policy itself. ECS task definitions are not read.
-- `exposed` does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. It does not judge managed prefix lists or ranges a little smaller than the whole internet, such as `0.0.0.0/1`. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
+- `exposed` does not check network ACLs, VPC Block Public Access, firewalls, object permissions, CloudFront or API Gateway. It does not judge managed prefix lists or ranges a little smaller than the whole internet, such as `0.0.0.0/1`. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
 - Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
 - `unused` does not see launch templates. Its prices leave out IOPS, throughput, traffic and discounts, and [are as old as the installed version](adr/0008-what-changes-ends-and-costs.md).

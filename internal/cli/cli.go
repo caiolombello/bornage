@@ -523,7 +523,8 @@ Empty means not known. It needs an optional permission, see "bornage policy
 --help".
 
 It describes configuration. It sends nothing to the resources, and it does not
-check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
+check network ACLs, VPC Block Public Access, firewalls, object permissions,
+CloudFront or API Gateway.
 A type is listed under "not_checked" when bornage could not see all of it, so
 no records does not mean safe. At most 20 records per type are listed. Name a
 type to list all of it.

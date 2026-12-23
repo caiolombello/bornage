@@ -404,7 +404,7 @@ var clusterRules = []exposedRule{
 }
 
 const (
-	clusterNote = "Describes what the cluster is configured to allow, which can be intended. bornage does not check firewalls outside AWS, ports that a pod opens directly on its node, admission controllers or the policies that Cilium or Calico add. " +
+	clusterNote = "Describes what the cluster is configured to allow, which can be intended. bornage does not check VPC Block Public Access, firewalls outside AWS, ports that a pod opens directly on its node, admission controllers or the policies that Cilium or Calico add. " +
 		"A workload without a role can often still use the one of its node."
 	unlinkedNote = " A load balancer with a host name can only be judged when the cluster is linked to its AWS target in the config."
 )

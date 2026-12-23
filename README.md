@@ -153,7 +153,7 @@ With neither, or for what they did not cover, add `--scan`. It runs the [Trivy](
 bornage vulnerable -c platform --scan
 ```
 
-It downloads the images from their registries, and a database once a day, one to two gigabytes on disk. It takes up to five minutes. Run it again to go on, because Trivy remembers what it examined. For private registries, sign in first with `docker login`, or `podman login` on Linux. For Amazon ECR in the account and Region of the linked target, its role needs [AmazonEC2ContainerRegistryPullOnly](https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html), which `bornage policy` never includes.
+It downloads the images from their registries, and a database once a day, one to two gigabytes on disk. It takes up to five minutes. Run it again to go on, because Trivy remembers what it examined. For private registries, sign in first with `docker login`, or `podman login` on Linux. For Amazon ECR in the account and Region of the linked target, and for the images of EKS itself, its role needs [AmazonEC2ContainerRegistryPullOnly](https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html), which `bornage policy` never includes.
 
 | `status` | Meaning |
 | --- | --- |

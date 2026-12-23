@@ -60,10 +60,17 @@ func (e *Engine) fromECR(ctx context.Context, s *kubeState, images []*usedImage)
 }
 
 // owns tells whether an image is in the private registry of the linked target.
-// Nothing else is read with the profile of that target.
 func (s *kubeState) owns(i *usedImage) bool {
 	account, region, ok := i.ECR()
 	return ok && s.target != nil && account == s.target.Account && region == s.target.Region
+}
+
+// opens tells whether the scanner may sign in with the profile of the target.
+// That is for its own registry, and for the one in the same Region where AWS
+// keeps what every EKS cluster runs. Nothing else is read with that profile.
+func (s *kubeState) opens(i *usedImage) bool {
+	_, region, _ := i.ECR()
+	return s.owns(i) || s.target != nil && i.FromEKS() && region == s.target.Region
 }
 
 func (e *Engine) scannedInECR(ctx context.Context, t config.Target, i *usedImage) (verdict, string) {
@@ -285,7 +292,7 @@ func (e *Engine) scan(ctx context.Context, s *kubeState, i *usedImage, at string
 	if i.Digest == "" {
 		v.by = "tag"
 	}
-	if s.owns(i) {
+	if s.opens(i) {
 		ctx = withProfile(ctx, s.target.Profile)
 	}
 	look := func(packages bool) (trivyReport, string) {

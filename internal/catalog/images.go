@@ -90,6 +90,32 @@ func (i Image) ECR() (account, region string, ok bool) {
 	return m[1], m[2], true
 }
 
+// Where EKS keeps the images of its add-ons, for every Region of the page
+// https://docs.aws.amazon.com/eks/latest/userguide/add-ons-images.html as of
+// 2026-12-23. A Region that is missing here only means one sign-in less.
+var eksRegistries = map[string]string{
+	"af-south-1": "877085696533", "ap-east-1": "800184023465", "ap-east-2": "533267051163",
+	"ap-south-2": "900889452093", "ap-southeast-3": "296578399912", "ap-southeast-4": "491585149902",
+	"ap-southeast-5": "151610086707", "ap-southeast-6": "333609536671", "ap-southeast-7": "121268973566",
+	"ca-west-1": "761377655185", "cn-north-1": "918309763551", "cn-northwest-1": "961992271922",
+	"eu-central-2": "900612956339", "eu-south-1": "590381155156", "eu-south-2": "455263428931",
+	"il-central-1": "066635153087", "me-central-1": "759879836304", "me-south-1": "558608220178",
+	"mx-central-1": "730335286997", "us-gov-east-1": "151742754352", "us-gov-west-1": "013241004608",
+}
+
+func init() {
+	for _, region := range []string{"ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"} {
+		eksRegistries[region] = "602401143452"
+	}
+}
+
+// FromEKS tells whether an image is one that AWS publishes for clusters, such
+// as the network plugin. Any identity of AWS that may pull can read those.
+func (i Image) FromEKS() bool {
+	account, region, ok := i.ECR()
+	return ok && eksRegistries[region] == account
+}
+
 // Vulnerability is one known vulnerability in one package of an image.
 type Vulnerability struct{ ID, Severity, Package, Installed, Fixed string }
 

@@ -3,7 +3,7 @@
 ## 0.9.0 2026-12-23
 
 - `bornage vulnerable` lists the images that run in a cluster with their [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md) and the version that has the fix. It asks the Trivy Operator, then Amazon Inspector or ECR. Name an image for its packages, or a CVE for the images that have it
-- `--scan` examines what is left with the Trivy on your machine, and installs nothing in the cluster. It downloads the images, and only runs when you ask for it
+- `--scan` examines what is left with the Trivy on your machine, and installs nothing in the cluster. It downloads the images, and only runs when you ask for it. It signs in with the profile of the linked target for its own Amazon ECR and for the images of EKS add-ons
 - An image that nobody examined is `not_verified` and makes the report `partial`. So is one with an old scan, without anything recognized, or with an operating system that gets no more fixes
 - `bornage outdated` lists what EKS warns about before an upgrade, such as APIs in use that the next version removes, and add-ons behind the default for the Kubernetes version
 - Three more operations: EKS add-ons, EKS insights and their details. One more kind: `vulnerabilityreports`. Pods report `running_images`, with the digest that runs
