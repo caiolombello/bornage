@@ -2,7 +2,7 @@
 
 ## Before v1.0
 
-1. **More accounts.** On 2026-12-22 all nineteen operations matched the raw AWS answers in one account, through AWS CLI 2.36.14 and Steampipe 2.6.0 with its AWS plugin 1.38.2. The [sandbox](../sandbox/README.md) added instances, volumes, a load balancer, an Auto Scaling group, databases and 1,010 security groups. A role with only the policy from `bornage policy` could read everything. Still open: throttling, more than 10,000 items, Regions outside the default partition and use by someone other than the author.
+1. **More accounts.** On 2026-12-22 all nineteen operations matched the raw AWS answers in one account, through AWS CLI 2.36.14 and Steampipe 2.6.0 with its AWS plugin 1.38.2. The [sandbox](../sandbox/README.md) added instances, volumes, a load balancer, an Auto Scaling group, databases and 1,010 security groups. A role with only the policy from `bornage policy` could read everything. Throttling and lists longer than 10,000 items were checked with the real AWS CLI against a [fake AWS on the same machine](../scripts/cli_check.py), on Linux and macOS. Still open: a live account read from macOS, Regions outside the default partition and use by someone other than the author.
 2. **Freeze the v1 envelope** after that.
 
 ## Next
