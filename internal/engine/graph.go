@@ -34,7 +34,7 @@ type address struct{ vpc, ip string }
 
 // graphExtra names fields that carry no reference but are needed to judge one.
 var graphExtra = map[string][]string{
-	"volume": {"name"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id", "private_ip_addresses", "ipv6_addresses"},
+	"volume": {"name", "volume_type", "size"}, "load_balancer": {"type"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id", "private_ip_addresses", "ipv6_addresses"},
 	"security_group": {"group_name", "owner_id"}, "internet_gateway": {"name", "owner_id"},
 	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"}, "certificate": {"domain_name", "in_use"},
 	"target_health": {"ip_addresses"},

@@ -72,6 +72,7 @@
           }
         },
         "not_checked": { "type": "array", "items": { "type": "string" }, "description": "Resource types that unused or exposed could not fully judge. For exposed, records found so far are still listed." },
+        "monthly_usd": { "type": "number", "minimum": 0, "description": "What the unused resources cost a month at AWS list price, before any limit on records. Records without a known price are left out, and the note counts them." },
         "note": { "type": "string", "description": "What the result does not cover." },
         "by_type": {
           "type": "array",
