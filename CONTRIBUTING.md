@@ -10,6 +10,8 @@ scripts/offline.sh
 
 Tests run against synthetic data. Never commit real account IDs, names or output, and never point the test suite at AWS.
 
+`scripts/cli_check.py` runs the real AWS CLI against a fake AWS on 127.0.0.1. It covers throttling and lists longer than the read cap, and takes about two minutes.
+
 ## Add an operation
 
 1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text.
@@ -27,4 +29,6 @@ Run `scripts/notices.sh` after a dependency change and `python3 scripts/brand.py
 
 Date the section in `CHANGELOG.md` as `## 0.1.0 2026-12-22`, then push the matching `v*` tag. The workflow refuses a version without a dated section, and creates a draft release with those notes for you to review.
 
-After you publish it, update `url` and `sha256` in [homebrew-tap](https://github.com/caiolombello/homebrew-tap).
+The archives do not depend on the machine that built them, so you can build the tag yourself and compare checksums.
+
+After you publish it, [homebrew-tap](https://github.com/caiolombello/homebrew-tap) opens a pull request with the new version within a day. Run its Bump workflow to get it sooner.

@@ -12,7 +12,16 @@ builds:
 
 archives:
   - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, THIRD_PARTY_NOTICES.txt, README.md, SECURITY.md, config.example.json, skills/bornage/SKILL.md]
+    # Fixed owner and time, so anyone can build the same archive from the tag.
+    builds_info: {owner: root, group: root, mode: 0755, mtime: "{{ .CommitDate }}"}
+    files:
+      - src: LICENSE
+        info: &file {owner: root, group: root, mode: 0644, mtime: "{{ .CommitDate }}"}
+      - {src: THIRD_PARTY_NOTICES.txt, info: *file}
+      - {src: README.md, info: *file}
+      - {src: SECURITY.md, info: *file}
+      - {src: config.example.json, info: *file}
+      - {src: skills/bornage/SKILL.md, info: *file}
 
 checksum:
   name_template: checksums.txt
