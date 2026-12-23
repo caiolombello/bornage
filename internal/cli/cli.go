@@ -39,9 +39,9 @@ var (
 	errUsage  = errors.New("invalid arguments, see: bornage --help")
 	errOutput = errors.New("cannot write output")
 
-	errSaved      = errors.New("the snapshot file already exists, left unchanged")
-	errNoSave     = errors.New("cannot write the snapshot file")
-	errNoSnapshot = errors.New("cannot open the snapshot file")
+	errSaved      = errors.New("the file already exists, left unchanged")
+	errNoSave     = errors.New("cannot write the file")
+	errNoSnapshot = errors.New("cannot open the file")
 )
 
 // printable lists every error allowed on stderr. Anything else, including
@@ -49,7 +49,7 @@ var (
 var printable = []error{
 	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrExists, config.ErrWrite,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
-	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, errSaved, errNoSave, errNoSnapshot,
+	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrWithin, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
 }
 
@@ -213,7 +213,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -349,7 +349,11 @@ func (a *app) unusedCmd() *cobra.Command {
 It does not see launch templates, other accounts or other Regions, so check
 before you delete. A type is listed under "not_checked" when a read it depends
 on failed or stopped early. At most 20 records per type are listed. Name a
-type to list all of it.`,
+type to list all of it.
+
+monthly_usd is the AWS list price of the resource alone, from a table that
+ships with bornage. It leaves out IOPS, throughput, traffic, discounts and tax,
+and is empty when the price is not known. The total covers every match.`,
 		Example: `  bornage unused -t lab-east
   bornage unused -g sandbox volume elastic_ip`,
 		ValidArgs: engine.UnusedTypes(),
@@ -365,7 +369,8 @@ type to list all of it.`,
 }
 
 func (a *app) exposedCmd() *cobra.Command {
-	return a.scopeFlags(&cobra.Command{
+	var save, since string
+	cmd := &cobra.Command{
 		Use:   "exposed [TYPE]...",
 		Short: "List what is open to the internet or to every AWS account",
 		Long: `List what is open to the internet or to every AWS account.
@@ -379,6 +384,7 @@ func (a *app) exposedCmd() *cobra.Command {
   instance, network_interface
                        public address, route and open security group
   load_balancer        internet-facing, with a listener its groups let in
+  load_balancer_target instance, function or interface behind one of those
   function             function URL with auth type NONE
   eks_cluster          API endpoint that accepts every address
   resource_policy      public access found by IAM Access Analyzer, for queues,
@@ -390,9 +396,16 @@ It describes configuration. It sends nothing to the resources, and it does not
 check network ACLs, firewalls, object permissions, CloudFront or API Gateway.
 A type is listed under "not_checked" when bornage could not see all of it, so
 no records does not mean safe. At most 20 records per type are listed. Name a
-type to list all of it.`,
+type to list all of it.
+
+--save writes everything found to a new file for your user only. --since reads
+such a file and lists the differences instead: "new", "changed" and "gone".
+"maybe_new" means the earlier run could not judge that type. Differences do
+not change the exit code, look at "matched".`,
 		Example: `  bornage exposed -t lab-east
-  bornage exposed -g sandbox bucket snapshot`,
+  bornage exposed -g sandbox bucket snapshot
+  bornage exposed -t lab-east --save monday.json
+  bornage exposed -t lab-east --since monday.json --save tuesday.json`,
 		ValidArgs: engine.ExposedTypes(),
 		Args:      cobra.ArbitraryArgs, // the engine names the valid types
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -400,9 +413,75 @@ type to list all of it.`,
 			if err != nil {
 				return err
 			}
-			return a.emit(e.Exposed(cmd.Context(), targets, args))
+			if save == "" && since == "" {
+				return a.emit(e.Exposed(cmd.Context(), targets, args))
+			}
+			var before *engine.Findings
+			if since != "" {
+				if before, err = load(a, since, engine.ReadFindings); err != nil {
+					return err
+				}
+			}
+			if save == "" {
+				_, rep, err := e.ExposedSince(cmd.Context(), targets, args, before)
+				return a.emit(rep, err)
+			}
+			file, err := create(save) // fail on a bad path before AWS is contacted
+			if err != nil {
+				return err
+			}
+			after, rep, err := e.ExposedSince(cmd.Context(), targets, args, before)
+			if err == nil && after != nil && after.Encode(file) != nil {
+				err = errNoSave
+			}
+			if file.Close() != nil && err == nil {
+				err = errNoSave
+			}
+			if err != nil || after == nil {
+				os.Remove(save) // created above, holds nothing useful
+			}
+			return a.emit(rep, err)
 		},
-	})
+	}
+	cmd.Flags().StringVar(&save, "save", "", "write everything found to this new file, for one target")
+	cmd.Flags().StringVar(&since, "since", "", "list what changed since this file from --save, - reads standard input")
+	return a.scopeFlags(cmd)
+}
+
+func (a *app) expiringCmd() *cobra.Command {
+	within := 90
+	cmd := &cobra.Command{
+		Use:   "expiring [TYPE]...",
+		Short: "List what ends soon or already ended, by date",
+		Long: `List what ends soon or already ended, by date.
+
+  certificate          in use, and close to its end. One that ACM renews by
+                       itself is listed in its last 30 days
+  eks_cluster, eks_nodegroup
+                       support for its Kubernetes version
+  db_cluster, db_instance
+                       support for its engine version
+  function             the runtime of a Lambda function
+
+What already ended is always listed, and so is extended support, because AWS
+charges for it. AWS publishes the dates of EKS and RDS through its API. Lambda
+dates come from its documentation and are part of this version of bornage.
+The note names versions without a known date. At most 20 records per type are
+listed. Name a type to list all of it.`,
+		Example: `  bornage expiring -t lab-east
+  bornage expiring -g sandbox --within 180 certificate function`,
+		ValidArgs: engine.ExpiringTypes(),
+		Args:      cobra.ArbitraryArgs, // the engine names the valid types
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, targets, err := a.scoped()
+			if err != nil {
+				return err
+			}
+			return a.emit(e.Expiring(cmd.Context(), targets, args, within))
+		},
+	}
+	cmd.Flags().IntVar(&within, "within", within, "days to look ahead, 0-3650")
+	return a.scopeFlags(cmd)
 }
 
 func (a *app) snapshotCmd() *cobra.Command {
@@ -413,8 +492,8 @@ func (a *app) snapshotCmd() *cobra.Command {
 		Long: `Save the inventory of one target to a file, for a later diff.
 
 Reads the catalog with every field, or the operations you name. What needs a
-call for each bucket, function or database snapshot is only read when named,
-for example --operation "s3api get-bucket-policy-status". The file
+call for each bucket, function, database snapshot or target group is only read
+when named, for example --operation "s3api get-bucket-policy-status". The file
 is created for your user only and never overwritten. bornage keeps no copy and
 does not encrypt it. FILE "-" writes to standard output, so you can pipe the
 snapshot into an encryption tool.`,
@@ -430,12 +509,8 @@ snapshot into an encryption tool.`,
 			out := a.out
 			var file *os.File
 			if args[0] != "-" {
-				file, err = os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-				if errors.Is(err, os.ErrExist) {
-					return errSaved
-				}
-				if err != nil {
-					return errNoSave
+				if file, err = create(args[0]); err != nil {
+					return err
 				}
 				out = file
 			}
@@ -461,8 +536,20 @@ snapshot into an encryption tool.`,
 			return err
 		},
 	}
-	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all but the ones with a call per bucket, function or snapshot")
+	cmd.Flags().StringArrayVar(&operations, "operation", nil, "operation to include, repeatable, default all but the ones with a call per item")
 	return a.scopeFlags(cmd)
+}
+
+// create opens a new file for the current user only.
+func create(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil, errSaved
+	}
+	if err != nil {
+		return nil, errNoSave
+	}
+	return file, nil
 }
 
 func (a *app) diffCmd() *cobra.Command {
@@ -488,7 +575,7 @@ Differences do not change the exit code, look at "matched".`,
 			sides := make([]*engine.Snapshot, len(args))
 			for i, path := range args {
 				var err error
-				if sides[i], err = a.open(path); err != nil {
+				if sides[i], err = load(a, path, engine.ReadSnapshot); err != nil {
 					return err
 				}
 			}
@@ -513,16 +600,16 @@ Differences do not change the exit code, look at "matched".`,
 	})
 }
 
-func (a *app) open(path string) (*engine.Snapshot, error) {
+func load[T any](a *app, path string, read func(io.Reader) (*T, error)) (*T, error) {
 	if path == "-" {
-		return engine.ReadSnapshot(a.in)
+		return read(a.in)
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, errNoSnapshot
 	}
 	defer f.Close()
-	return engine.ReadSnapshot(f)
+	return read(f)
 }
 
 func (a *app) opsCmd() *cobra.Command {
@@ -593,11 +680,12 @@ the AWS CLI for the selected targets and confirms account and role.`,
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace, exposed := false, false
+	trace, exposed, expiring := false, false, false
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, for trace and unused, or for exposed. With targets selected it is limited to their Regions.
+operations, for trace and unused, for exposed, or for expiring. With targets
+selected it is limited to their Regions.
 With Lambda included it denies kms:Decrypt, which hides environment variables.
 Nothing is sent to AWS.`,
 		Example: `  bornage policy -t lab-east --operation "ec2 describe-instances"
@@ -617,6 +705,9 @@ Nothing is sent to AWS.`,
 			}
 			if exposed {
 				ops = append(ops, engine.ExposedOperations()...)
+			}
+			if expiring {
+				ops = append(ops, engine.ExpiringOperations()...)
 			}
 			if len(ops) == 0 {
 				for i := range catalog.Ops {
@@ -648,6 +739,7 @@ Nothing is sent to AWS.`,
 	f.StringArrayVar(&operations, "operation", nil, "operation to allow, repeatable")
 	f.BoolVar(&trace, "trace", false, "allow what trace and unused read")
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
+	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
 	f.StringArrayVarP(&a.targets, "target", "t", nil, "limit to the Region of this target, repeatable")
 	f.StringArrayVarP(&a.groups, "group", "g", nil, "limit to the Regions of this group, repeatable")
 	return cmd

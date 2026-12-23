@@ -14,9 +14,11 @@ The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left
 
 ## Checked so far
 
-On 2026-12-23 all thirty-eight operations returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer, a database with a snapshot, instances, an image, a function URL, buckets and an access analyzer. The certificate, listener, ECS and EKS reads were compared earlier that day, when the sandbox held those.
+On 2026-12-23 thirty-eight operations, all there were in 0.5.0, returned what the raw AWS CLI 2.36.14 returned, field by field, in two Regions of one account. The role held only the policy from `bornage policy`. The [sandbox](../sandbox/README.md) provided a load balancer, a database with a snapshot, instances, an image, a function URL, buckets and an access analyzer. The certificate, listener, ECS and EKS reads were compared earlier that day, when the sandbox held those.
 
 In the same account `exposed` listed the one instance that was open over IPv4 and IPv6 and the one open security group without an address behind it. It listed neither the guarded instances nor the private buckets, snapshots, image, database and function. The account blocks public buckets and public snapshots, so those findings, and the ones for load balancers, databases, function URLs, EKS and Access Analyzer, have only been tested with synthetic data.
+
+Version 0.6.0 added three. The support dates of 61 database engine versions and 15 Kubernetes versions matched the raw answers. Those reads used an administrator role: the three new names in the policy were checked against the AWS service reference, not by running with that policy alone. The account had no target groups, databases or clusters left, so load balancer targets, the dates next to a running database or cluster, and the price of an unused resource have only been tested with synthetic data.
 
 On 2026-12-22 the operations with a Steampipe table also matched through Steampipe 2.6.0 with its AWS plugin 1.38.2. Throttling and lists longer than 10,000 items are checked in CI with the real AWS CLI against a fake AWS, on Linux and macOS.
 
@@ -30,12 +32,14 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 - Filters on the AWS CLI path run after the read. They reduce output, not API calls.
 - An early target can use the whole record budget. Later targets still show their counts.
 - CloudWatch covers metric alarms only, not composite or log alarms.
-- An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, clusters, buckets, functions, database snapshots or batches.
+- An operation that [reads in steps](adr/0004-read-in-steps.md) stops after 100 load balancers, target groups, clusters, buckets, functions, database snapshots or batches.
 - S3 shows whether a bucket is public, not its encryption, versioning or the policy itself. ECS task definitions are not read.
 - `exposed` does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. It does not judge managed prefix lists or ranges a little smaller than the whole internet, such as `0.0.0.0/1`. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
 - Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
-- `unused` does not see launch templates.
+- `unused` does not see launch templates. Its prices leave out IOPS, throughput, traffic and discounts, and [are as old as the installed version](adr/0008-what-changes-ends-and-costs.md).
+- `expiring` reads certificates from ACM, not from IAM or from inside a server. It does not judge ElastiCache, OpenSearch or operating systems.
+- Load balancer targets come from the target groups. A target of a type AWS adds later is not shown.
 - SQL filters take `=` only.
 - `diff` cannot match rows whose name was withheld.
 - Windows is not supported. Cancellation relies on Unix process groups.

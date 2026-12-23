@@ -62,12 +62,16 @@ type Op struct {
 	// Unset marks an API that answers with an error when nothing is
 	// configured. The item is then returned without values.
 	Unset bool
-	// OnRequest keeps an operation with one call per bucket, function or
-	// snapshot out of a snapshot that names no operations.
+	// OnRequest keeps an operation out of a snapshot that names no
+	// operations: one call per bucket, function, snapshot or target group, or
+	// facts about AWS and not about the account.
 	OnRequest bool
-	Table     string  // Steampipe table, empty when not available through SQL
-	Action    string  // IAM action required
-	Fields    []Field // Fields[0] is the item key
+	// Extends marks items that add references to a node of another type with
+	// the same key, instead of being nodes themselves.
+	Extends string
+	Table   string  // Steampipe table, empty when not available through SQL
+	Action  string  // IAM action required
+	Fields  []Field // Fields[0] is the item key
 }
 
 func (o *Op) Name() string { return o.Service + " " + o.Command }
@@ -314,6 +318,7 @@ var Ops = []Op{
 			{Name: "owner_id", Path: "OwnerId", SQL: "owner_id", Kind: Account},
 			{Name: "subnet_id", Path: "SubnetId", SQL: "subnet_id", Kind: ID, Ref: "subnet"},
 			{Name: "vpc_id", Path: "VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
+			{Name: "private_ip_addresses", Path: "PrivateIpAddresses[].PrivateIpAddress", Kind: IP, List: true},
 			{Name: "public_ips", Path: "PrivateIpAddresses[].Association.PublicIp", Kind: IP, List: true},
 			{Name: "ipv6_addresses", Path: "Ipv6Addresses[].Ipv6Address", Kind: IP, List: true},
 			{Name: "managed_by", Path: "RequesterManaged && (starts_with(not_null(Description,''),'ELB ') && 'amazon-elb' || Description=='RDSNetworkInterface' && 'amazon-rds' || ([RequesterId][?@] | [?starts_with(@,'amazon-')] | [0])) || null", Kind: Slug},
@@ -457,6 +462,23 @@ var Ops = []Op{
 		},
 	},
 	{
+		// AWS names the target group only in the question. A target is an
+		// instance, an address, a function or an application load balancer.
+		Service: "elbv2", Command: "describe-target-health", Node: "target_health", Items: "[@]", Extends: "target_group",
+		Steps: []Step{{Command: "describe-target-groups", Items: "TargetGroups[].TargetGroupArn", Flag: "--target-group-arn", ARN: true,
+			Action: "elasticloadbalancing:DescribeTargetGroups", NativePageSize: true}},
+		Action: "elasticloadbalancing:DescribeTargetHealth", Unpaged: true, OnRequest: true,
+		Fields: []Field{
+			{Name: "target_group_name", Arg: "--target-group-arn", Kind: ELBName, Default: true},
+			{Name: "instance_ids", Path: "TargetHealthDescriptions[?starts_with(Target.Id,'i-')].Target.Id", Kind: ID, List: true, Ref: "instance", Default: true},
+			{Name: "ip_addresses", Path: "TargetHealthDescriptions[?!starts_with(Target.Id,'i-')&&!starts_with(Target.Id,'arn:')].Target.Id", Kind: IP, List: true, Default: true},
+			{Name: "function_names", Path: "TargetHealthDescriptions[?contains(Target.Id,':lambda:')].Target.Id", Kind: ARNName, List: true, Ref: "function", Default: true},
+			{Name: "load_balancer_names", Path: "TargetHealthDescriptions[?contains(Target.Id,':loadbalancer/')].Target.Id", Kind: ELBName, List: true, Ref: "load_balancer"},
+			{Name: "ports", Path: "TargetHealthDescriptions[].Target.Port | [].to_string(@)", Kind: Slug, List: true, Default: true},
+			{Name: "states", Path: "TargetHealthDescriptions[].TargetHealth.State", Kind: Slug, List: true, Default: true, Volatile: true},
+		},
+	},
+	{
 		// Only the default certificate of a listener is listed here. Extra ones
 		// need another call per listener. Default actions can hold an OpenID
 		// client secret, which has no Field.
@@ -506,6 +528,17 @@ var Ops = []Op{
 			{Name: "vpc_id", Path: "DBSubnetGroup.VpcId", SQL: "vpc_id", Kind: ID, Ref: "vpc"},
 			{Name: "subnet_ids", Path: "DBSubnetGroup.Subnets[].SubnetIdentifier", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "security_group_ids", Path: "VpcSecurityGroups[].VpcSecurityGroupId", Kind: ID, List: true, Ref: "security_group"},
+		},
+	},
+	{
+		// What AWS supports, the same for every account. AWS gives no dates for
+		// commercial engines and for some new versions.
+		Service: "rds", Command: "describe-db-major-engine-versions", Node: "db_engine_version", Items: "DBMajorEngineVersions",
+		Action: "rds:DescribeDBMajorEngineVersions", OnRequest: true,
+		Fields: []Field{
+			{Name: "engine_version", Path: "join('/',[Engine,MajorEngineVersion])", Kind: Slug, Default: true},
+			{Name: "standard_support_ends", Path: "SupportedEngineLifecycles[?ends_with(LifecycleSupportName,'-standard-support')] | [0].LifecycleSupportEndDate", Kind: Time, Default: true},
+			{Name: "extended_support_ends", Path: "SupportedEngineLifecycles[?ends_with(LifecycleSupportName,'-extended-support')] | [0].LifecycleSupportEndDate", Kind: Time, Default: true},
 		},
 	},
 	{
@@ -618,6 +651,17 @@ var Ops = []Op{
 			{Name: "cluster_name", Path: "clusterName", Kind: Slug, Ref: "eks_cluster"},
 			{Name: "subnet_ids", Path: "subnets[]", Kind: ID, List: true, Ref: "subnet"},
 			{Name: "auto_scaling_group_names", Path: "resources.autoScalingGroups[].name", Kind: Text, List: true, Ref: "auto_scaling_group"},
+		},
+	},
+	{
+		// What AWS supports, the same for every account.
+		Service: "eks", Command: "describe-cluster-versions", Node: "eks_version", Items: "clusterVersions",
+		Extra: []string{"--include-all"}, Action: "eks:DescribeClusterVersions", OnRequest: true,
+		Fields: []Field{
+			{Name: "version", Path: "clusterVersion", Kind: Slug, Default: true},
+			{Name: "status", Path: "versionStatus", Kind: Slug, Default: true},
+			{Name: "standard_support_ends", Path: "endOfStandardSupportDate", Kind: Time, Default: true},
+			{Name: "extended_support_ends", Path: "endOfExtendedSupportDate", Kind: Time, Default: true},
 		},
 	},
 	{

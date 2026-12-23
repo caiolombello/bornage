@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +41,7 @@ const (
 	bucketBlock  = "s3api get-public-access-block"
 	bucketPolicy = "s3api get-bucket-policy-status"
 	bucketACL    = "s3api get-bucket-acl"
+	targetHealth = "elbv2 describe-target-health"
 )
 
 // Data that anyone can copy comes first, then what the network lets in.
@@ -52,6 +55,8 @@ var exposedRules = []exposedRule{
 	{node: "instance", needs: network, helps: owners[:1], find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("instance") }},
 	{node: "network_interface", needs: network, helps: owners[1:], find: func(x *exposure) ([]report.Record, bool) { return x.interfaces("network_interface") }},
 	{node: "load_balancer", needs: append([]string{"elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...), find: (*exposure).loadBalancers},
+	{node: "load_balancer_target", needs: append([]string{"elbv2 describe-target-groups", "elbv2 describe-load-balancers", "elbv2 describe-listeners"}, network[1:]...),
+		helps: []string{network[0], owners[0]}, later: []string{targetHealth}, find: (*exposure).targets},
 	{node: "function", needs: []string{"lambda list-function-url-configs"}, find: (*exposure).functions},
 	{node: "eks_cluster", needs: []string{"eks describe-cluster"}, find: (*exposure).clusters},
 	{node: "resource_policy", needs: []string{"accessanalyzer list-analyzers", "accessanalyzer list-findings"}, find: (*exposure).policies},
@@ -59,7 +64,7 @@ var exposedRules = []exposedRule{
 }
 
 const (
-	exposedNote  = "Open by configuration, which can be intended. bornage does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. A private server behind a public load balancer shows only as its security group."
+	exposedNote  = "Open by configuration, which can be intended. bornage does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway."
 	analyzerNote = " resource_policy needs an IAM Access Analyzer for external access in this account and Region. AWS does not charge for it."
 )
 
@@ -79,11 +84,11 @@ func ExposedOperations() []*catalog.Op {
 	return named(exposedRules, exposedRule.reads)
 }
 
-func named(rules []exposedRule, names func(exposedRule) []string) []*catalog.Op {
+func named[R any](rules []R, names func(R) []string) []*catalog.Op {
 	var ops []*catalog.Op
 	for i := range catalog.Ops {
 		op := &catalog.Ops[i]
-		if slices.ContainsFunc(rules, func(r exposedRule) bool { return slices.Contains(names(r), op.Name()) }) {
+		if slices.ContainsFunc(rules, func(r R) bool { return slices.Contains(names(r), op.Name()) }) {
 			ops = append(ops, op)
 		}
 	}
@@ -93,42 +98,24 @@ func named(rules []exposedRule, names func(exposedRule) []string) []*catalog.Op 
 // Exposed lists what is open to everyone on the internet, or to every AWS
 // account.
 func (e *Engine) Exposed(ctx context.Context, targets []config.Target, types []string) (report.Report, error) {
-	if err := checkTypes(types, ExposedTypes()); err != nil {
-		return report.Report{}, err
-	}
-	if err := e.limits(); err != nil {
-		return report.Report{}, err
-	}
+	return e.survey(ctx, "exposed", targets, types, ExposedTypes(), func(ctx context.Context, t config.Target) report.Result {
+		res, found := e.exposed(ctx, t, types)
+		digest(&res, found, types, "type")
+		return res
+	})
+}
+
+// exposed returns the result without records, and every record found.
+func (e *Engine) exposed(ctx context.Context, t config.Target, types []string) (report.Result, []report.Record) {
 	var rules []exposedRule
 	for _, r := range exposedRules {
 		if len(types) == 0 || slices.Contains(types, r.node) {
 			rules = append(rules, r)
 		}
 	}
-	audit, err := e.audit("exposed", targets)
-	if err != nil {
-		return report.Report{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
-	defer cancel()
-	rep := report.Report{Operation: "exposed", Freshness: "live"}
-	for _, kind := range types {
-		rep.Filter = append(rep.Filter, "type="+kind)
-	}
-	for _, t := range targets { // one at a time, each already reads in parallel
-		rep.Results = append(rep.Results, e.exposed(ctx, t, rules, types))
-	}
-	return rep, audit(rep)
-}
-
-func (e *Engine) exposed(ctx context.Context, t config.Target, rules []exposedRule, types []string) report.Result {
 	res := report.Result{Scope: scope(t), Note: exposedNote}
-	code := "deadline_or_cancelled"
-	if ctx.Err() == nil {
-		code = e.attest(ctx, t)
-	}
-	if code != "" {
-		return report.Result{Scope: scope(t), Error: problem(code)}
+	if code := e.attest(ctx, t); code != "" {
+		return report.Result{Scope: scope(t), Error: problem(code)}, nil
 	}
 	x := &exposure{account: t.Account, lists: &lists{}, sources: map[string]report.Source{}, index: map[node]report.Record{}}
 	x.read = func(reads []read) ([][]report.Record, []report.Source) { return e.readEach(ctx, t, reads) }
@@ -161,8 +148,7 @@ func (e *Engine) exposed(ctx context.Context, t config.Target, rules []exposedRu
 	}
 	x.g.reads = x.order
 	x.g.account(&res)
-	digest(&res, x.found, types, "type")
-	return res
+	return res, x.found
 }
 
 // exposure is what one run knows about one target.
@@ -506,6 +492,83 @@ func (x *exposure) loadBalancers() (records []report.Record, all bool) {
 		if r.ports = ports; len(ports) > 0 {
 			records = append(records, reachable("load_balancer", id, nil, "internet-facing with an open listener", r))
 		}
+	}
+	return records, all
+}
+
+// targets lists what an open load balancer forwards to. An application load
+// balancer can itself be the target of a network load balancer, so what it
+// forwards to counts as well. Rules and health do not matter: a target group
+// names every load balancer that uses it.
+func (x *exposure) targets() (records []report.Record, all bool) {
+	front, all := x.loadBalancers()
+	type target struct{ kind, id string }
+	open, asked := map[string]bool{}, map[string]bool{}
+	for _, r := range front {
+		open[r.Get("id").(string)] = true
+	}
+	found, order := map[target]reach{}, []target{}
+	for {
+		fronts := map[string][]string{} // target group to its open load balancers
+		for _, group := range x.g.rows["target_group"] {
+			name := group[0].Value.(string)
+			for _, lb := range texts(group.Get("load_balancer_names")) {
+				if open[lb] && !asked[name] {
+					fronts[name] = add(fronts[name], lb)
+				}
+			}
+		}
+		if len(fronts) == 0 {
+			break
+		}
+		rows := x.load([]*catalog.Op{catalog.Find(targetHealth)}, func(_, arn string) bool {
+			name, _ := catalog.Find(targetHealth).Key().Check(arn)
+			return len(fronts[fmt.Sprint(name)]) > 0
+		})[0]
+		all = all && x.complete(targetHealth)
+		for name := range fronts {
+			asked[name] = true
+		}
+		for _, row := range rows {
+			name := row[0].Value.(string)
+			group := x.index[node{"target_group", name}]
+			for field, kind := range map[string]string{"instance_ids": "instance", "ip_addresses": "address", "function_names": "function", "load_balancer_names": "load_balancer"} {
+				for _, id := range texts(row.Get(field)) {
+					if kind == "load_balancer" {
+						open[id] = true
+					}
+					to := target{kind, id}
+					if kind == "address" { // the same address can exist in several VPCs
+						vpc, _ := group.Get("vpc_id").(string)
+						to.kind = "address in " + vpc
+					}
+					r, seen := found[to]
+					if !seen {
+						order = append(order, to)
+					}
+					r.groups = add(r.groups, fronts[name]...)
+					if ports := texts(row.Get("ports")); len(ports) == 1 { // with several, AWS does not say here which is whose
+						for _, protocol := range transport(group.Get("protocol")) {
+							r.ports = add(r.ports, protocol+"/"+ports[0])
+						}
+					}
+					found[to] = r
+				}
+			}
+		}
+	}
+	slices.SortFunc(order, func(a, b target) int { return cmp.Or(strings.Compare(a.id, b.id), strings.Compare(a.kind, b.kind)) })
+	for _, to := range order {
+		r := found[to]
+		id, name := to.id, any(nil)
+		if to.kind == "instance" {
+			name = x.index[node{"instance", id}].Get("name")
+		} else if vpc, ok := strings.CutPrefix(to.kind, "address in "); ok {
+			if face := x.g.faces[address{vpc, id}]; face != "" {
+				id, name = face, id
+			}
+		}
+		records = append(records, reachable("load_balancer_target", id, name, "behind open load balancer "+strings.Join(r.groups, ", "), reach{ports: r.ports}))
 	}
 	return records, all
 }

@@ -23,7 +23,9 @@ var traceInput = regexp.MustCompile(`^(?:([a-z_]{2,24})/)?([A-Za-z0-9][A-Za-z0-9
 func TraceTypes() []string {
 	kinds := []string{"public_ip"}
 	for _, op := range graphOps() {
-		kinds = append(kinds, op.Node)
+		if op.Extends == "" {
+			kinds = append(kinds, op.Node)
+		}
 	}
 	for _, kind := range outside {
 		kinds = append(kinds, kind)

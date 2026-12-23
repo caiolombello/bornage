@@ -19,7 +19,7 @@
       "type": "object",
       "required": ["before", "after"],
       "properties": { "before": { "type": "string" }, "after": { "type": "string" } },
-      "description": "UTC times the two sides of a diff were read."
+      "description": "UTC times the two sides of a diff, or of exposed --since, were read."
     },
     "partial": { "type": "boolean", "description": "True when anything failed or was left out." },
     "results": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/result" } }
@@ -54,9 +54,9 @@
         "truncated": {
           "type": "array",
           "items": { "enum": ["source", "records", "bytes"] },
-          "description": "source: the read stopped at 10,000 items or 100 parents, so counts are lower bounds. records: --limit, SQL LIMIT, or 20 per type in trace, unused and exposed. bytes: --bytes."
+          "description": "source: the read stopped at 10,000 items or 100 parents, so counts are lower bounds. records: --limit, SQL LIMIT, or 20 per type in trace, unused, exposed and expiring. bytes: --bytes."
         },
-        "reads": { "type": "integer", "minimum": 1, "description": "How many upstream reads a trace, unused, exposed, snapshot or diff is based on." },
+        "reads": { "type": "integer", "minimum": 1, "description": "How many upstream reads a trace, unused, exposed, expiring, snapshot or diff is based on." },
         "sources": {
           "type": "array",
           "description": "Upstream reads. A snapshot lists all of them, the others only those that failed or stopped early.",
@@ -71,12 +71,13 @@
             }
           }
         },
-        "not_checked": { "type": "array", "items": { "type": "string" }, "description": "Resource types that unused or exposed could not fully judge. For exposed, records found so far are still listed." },
+        "not_checked": { "type": "array", "items": { "type": "string" }, "description": "Resource types that unused, exposed or expiring could not fully judge. For exposed, records found so far are still listed." },
+        "monthly_usd": { "type": "number", "minimum": 0, "description": "What the unused resources cost a month at AWS list price, before any limit on records. Records without a known price are left out, and the note counts them." },
         "note": { "type": "string", "description": "What the result does not cover." },
         "by_type": {
           "type": "array",
           "items": { "type": "object", "required": ["type", "count"] },
-          "description": "How many records of each type matched, before any limit. Present in trace, unused and exposed when there are more than 20."
+          "description": "How many records of each type matched, before any limit. Present in trace, unused, exposed and expiring when there are more than 20."
         },
         "records": { "type": "array", "items": { "type": "object" } }
       }

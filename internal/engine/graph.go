@@ -26,13 +26,18 @@ type graph struct {
 	reads   []report.Source            // in catalog order
 	known   map[node]bool
 	out, in map[node][]edge
+	faces   map[address]string // interfaces by private address
 }
+
+// address is only unique inside its VPC.
+type address struct{ vpc, ip string }
 
 // graphExtra names fields that carry no reference but are needed to judge one.
 var graphExtra = map[string][]string{
-	"volume": {"name"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id"},
+	"volume": {"name", "volume_type", "size"}, "load_balancer": {"type"}, "elastic_ip": {"public_ip", "associated"}, "network_interface": {"status", "owner_id", "private_ip_addresses", "ipv6_addresses"},
 	"security_group": {"group_name", "owner_id"}, "internet_gateway": {"name", "owner_id"},
 	"nat_gateway": {"name", "state", "public_ips"}, "route_table": {"main", "default_route_target"}, "certificate": {"domain_name", "in_use"},
+	"target_health": {"ip_addresses"},
 }
 
 // graphFields returns the key, every reference and the extra fields.
@@ -77,7 +82,7 @@ func newGraph(ops []*catalog.Op, rows [][]report.Record, sources []report.Source
 	for i, op := range ops {
 		g.rows[op.Node], g.sources[op.Node] = rows[i], sources[i]
 		for _, row := range rows[i] {
-			from := node{op.Node, row.Get(op.Key().Name).(string)}
+			from := node{cmp.Or(op.Extends, op.Node), row.Get(op.Key().Name).(string)}
 			g.known[from] = true
 			for j := range op.Fields {
 				if f := &op.Fields[j]; f.Ref != "" {
@@ -95,7 +100,31 @@ func newGraph(ops []*catalog.Op, rows [][]report.Record, sources []report.Source
 	if g.complete("route_table") {
 		g.linkMainRouteTables()
 	}
+	g.linkAddressTargets()
 	return g
+}
+
+// linkAddressTargets finds the interface behind a target that is registered
+// by address, such as a Fargate task.
+func (g *graph) linkAddressTargets() {
+	g.faces = map[address]string{}
+	for _, row := range g.rows["network_interface"] {
+		vpc, _ := row.Get("vpc_id").(string)
+		for _, field := range []string{"private_ip_addresses", "ipv6_addresses"} {
+			for _, ip := range texts(row.Get(field)) {
+				g.faces[address{vpc, ip}] = row[0].Value.(string)
+			}
+		}
+	}
+	for _, row := range g.rows["target_health"] {
+		group := node{"target_group", row[0].Value.(string)}
+		vpc, _ := g.row(group).Get("vpc_id").(string)
+		for _, ip := range texts(row.Get("ip_addresses")) {
+			if face := g.faces[address{vpc, ip}]; face != "" {
+				g.link(edge{group, node{"network_interface", face}, "ip_addresses", false})
+			}
+		}
+	}
 }
 
 // linkMainRouteTables adds the association AWS does not list: a subnet that
@@ -204,6 +233,31 @@ func digest(res *report.Result, records []report.Record, types []string, keys ..
 		res.Truncated = append(res.Truncated, "records")
 	}
 	res.Records = kept
+}
+
+// survey runs one question about several resource types against each target.
+func (e *Engine) survey(ctx context.Context, name string, targets []config.Target, types, valid []string, one func(context.Context, config.Target) report.Result) (report.Report, error) {
+	if err := cmp.Or(checkTypes(types, valid), e.limits()); err != nil {
+		return report.Report{}, err
+	}
+	audit, err := e.audit(name, targets)
+	if err != nil {
+		return report.Report{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
+	defer cancel()
+	rep := report.Report{Operation: name, Freshness: "live"}
+	for _, kind := range types {
+		rep.Filter = append(rep.Filter, "type="+kind)
+	}
+	for _, t := range targets { // one at a time, each already reads in parallel
+		if ctx.Err() != nil {
+			rep.Results = append(rep.Results, report.Result{Scope: scope(t), Error: problem("deadline_or_cancelled")})
+			continue
+		}
+		rep.Results = append(rep.Results, one(ctx, t))
+	}
+	return rep, audit(rep)
 }
 
 // checkTypes validates type names against the ones a command can report.

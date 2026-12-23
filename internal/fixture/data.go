@@ -244,6 +244,11 @@ func Response(a Account, operation string) any {
 			target("checkout-web", "instance", 8080, "app/storefront/50dc6c495c0c9188"),
 			target("checkout-old", "ip", 80),
 		}}
+	case "elbv2 describe-target-health":
+		return obj{"TargetHealthDescriptions": list{
+			obj{"Target": obj{"Id": id("i-", "checkout-01"), "Port": 8080}, "HealthCheckPort": "8080", "TargetHealth": obj{"State": "healthy"}},
+			obj{"Target": obj{"Id": id("i-", "checkout-02"), "Port": 8080}, "HealthCheckPort": "8080", "TargetHealth": obj{"State": "unhealthy", "Reason": "Target.Timeout", "Description": Secret}},
+		}}
 	case "elbv2 describe-load-balancers":
 		zones := list{}
 		for _, s := range []string{"public-a", "app-b"} {
@@ -298,6 +303,11 @@ func Response(a Account, operation string) any {
 		return obj{"nodegroup": obj{"nodegroupName": "general", "nodegroupArn": arn("eks", "nodegroup/platform/general/7ec7a1b2-1111-2222-3333-444455556666"), "clusterName": "platform", "status": "ACTIVE", "version": "1.34",
 			"capacityType": "ON_DEMAND", "createdAt": "2026-03-06T09:20:00.123000-03:00", "scalingConfig": obj{"minSize": 2, "maxSize": 10, "desiredSize": 3}, "instanceTypes": list{"m7g.large"}, "subnets": ids("subnet-", "app-a", "app-b"),
 			"labels": obj{"note": Secret}, "resources": obj{"autoScalingGroups": list{obj{"name": "worker"}}}}}
+	case "eks describe-cluster-versions":
+		version := func(name, status, standard, extended string) obj {
+			return obj{"clusterVersion": name, "clusterType": "eks", "versionStatus": status, "endOfStandardSupportDate": standard + "T21:00:00-03:00", "endOfExtendedSupportDate": extended + "T21:00:00-03:00"}
+		}
+		return obj{"clusterVersions": list{version("1.35", "STANDARD_SUPPORT", "2027-03-26", "2028-03-26"), version("1.34", "EXTENDED_SUPPORT", "2026-12-01", "2027-12-01")}}
 	case "s3api list-buckets":
 		return obj{"Buckets": list{obj{"Name": "shop-assets." + a.Region, "CreationDate": stamp(1), "BucketRegion": a.Region}, obj{"Name": "shop-logs-" + a.ID, "CreationDate": stamp(-90), "BucketRegion": a.Region}},
 			"Owner": obj{"ID": Secret}}
@@ -377,6 +387,18 @@ func Response(a Account, operation string) any {
 		}
 		return obj{"DBInstances": list{db("orders", "postgres", "17.4", false), db("reporting", "mysql", "8.4.5", true),
 			db("ledger-1", "aurora-postgresql", "17.4", false), db("ledger-2", "aurora-postgresql", "17.4", false)}}
+	case "rds describe-db-major-engine-versions":
+		version := func(engine, major, standard, extended string) obj {
+			v := obj{"Engine": engine, "MajorEngineVersion": major}
+			if standard != "" {
+				v["SupportedEngineLifecycles"] = list{
+					obj{"LifecycleSupportName": "open-source-rds-standard-support", "LifecycleSupportStartDate": "2020-01-01T00:00:00+00:00", "LifecycleSupportEndDate": standard + "T23:59:59.999000+00:00"},
+					obj{"LifecycleSupportName": "open-source-rds-extended-support", "LifecycleSupportStartDate": standard + "T23:59:59.999000+00:00", "LifecycleSupportEndDate": extended + "T23:59:59.999000+00:00"}}
+			}
+			return v
+		}
+		return obj{"DBMajorEngineVersions": list{version("postgres", "17", "2030-02-28", "2033-02-28"), version("mysql", "8.4", "2029-07-31", "2032-07-31"),
+			version("aurora-postgresql", "17", "2030-02-28", "2033-02-28"), version("oracle-ee", "19", "", "")}}
 	case "rds describe-db-clusters":
 		return obj{"DBClusters": list{obj{"DBClusterIdentifier": "ledger", "DBClusterArn": arn("rds", "cluster:ledger"), "Status": "available", "Engine": "aurora-postgresql", "EngineVersion": "17.4",
 			"DatabaseName": Secret, "MasterUsername": Secret, "Endpoint": Secret, "MultiAZ": true, "StorageEncrypted": true, "DeletionProtection": true, "BackupRetentionPeriod": 14,
@@ -428,6 +450,8 @@ func Answer(a Account, operation string, flags map[string][]string) any {
 		return len(flags[flag]) == 1 && strings.HasPrefix(flags[flag][0], prefix)
 	}
 	switch {
+	case operation == "elbv2 describe-target-health" && !strings.Contains(strings.Join(flags["--target-group-arn"], ""), "/checkout-web/"):
+		return obj{"TargetHealthDescriptions": list{}}
 	case operation == "s3api get-public-access-block" && about("--bucket", "shop-logs"):
 		return obj{"PublicAccessBlockConfiguration": obj{"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": true, "RestrictPublicBuckets": true}}
 	case operation == "s3api get-bucket-policy-status" && about("--bucket", "shop-logs"):

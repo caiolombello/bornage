@@ -24,7 +24,7 @@ referenced_by   1       db_instance         ledger-2                security_gro
 referenced_by   1       db_instance         orders                  security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       db_instance         reporting               security_group_ids   sg-26709591c03e9cd19
 referenced_by   1       network_interface   eni-307aa08745350c86b   security_group_ids   sg-26709591c03e9cd19
-  9 returned, 9 matched, 361 observed
+  9 returned, 9 matched, 363 observed
 ```
 
 ## Try it without an AWS account
@@ -89,14 +89,15 @@ Two optional top-level keys: `groups` names lists of targets for `--group`, and 
 | `bornage aws SERVICE OPERATION` | Read one [catalog](internal/catalog/catalog.go) operation through the AWS CLI |
 | `bornage query SQL` | Read through Steampipe with a small SELECT grammar |
 | `bornage trace ID` | Follow references from one resource, in both directions, and its route to the internet |
-| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses |
-| `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups |
+| `bornage unused [TYPE]...` | List volumes, addresses, gateways, load balancers, certificates and security groups that nothing uses, with their monthly list price |
+| `bornage exposed [TYPE]...` | List what is open to the internet or to every AWS account: buckets, snapshots, images, instances, databases, load balancers, function URLs, EKS endpoints and security groups. `--since` lists what changed |
+| `bornage expiring [TYPE]...` | List certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
 | `bornage target list` | List configured targets |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
-| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, or `exposed` |
+| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, or `expiring` |
 | `bornage mcp` | Serve the selected targets to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
 | `bornage config init` | Write a starter config |
@@ -113,11 +114,18 @@ bornage aws -t lab-east rds describe-db-instances -w publicly_accessible=true --
 bornage aws -t lab-east ec2 describe-volumes -w 'state!=in-use' -w 'create_time<2026-01-01'
 bornage aws -t lab-east acm list-certificates -w 'not_after<=2027-01-31'
 
-# What nothing uses
+# What nothing uses, and its price
 bornage unused -g sandbox
 
 # What anyone can reach or copy
 bornage exposed -g sandbox
+
+# What became public since Monday
+bornage exposed -t lab-east --save monday.json
+bornage exposed -t lab-east --since monday.json
+
+# What stops being supported in the next six months
+bornage expiring -g sandbox --within 180
 
 # Instances that still accept IMDSv1, and images from a publisher AWS does not name
 bornage aws -t lab-east ec2 describe-instances -w imds_v1=true
@@ -135,9 +143,11 @@ Filters take `=`, `!=`, `<`, `>`, `<=` and `>=`. On a list, `=` means that it co
 
 `unused` judges only what bornage reads. It does not see launch templates, other accounts or other Regions, and it lists a type under `not_checked` when a read it needs did not finish. Check before you delete.
 
+`monthly_usd` is the AWS list price of the resource alone, without IOPS, throughput, traffic, discounts or tax. The prices ship with bornage, and the report says from which day. [What they leave out](docs/adr/0008-what-changes-ends-and-costs.md).
+
 `exposed` describes configuration, which can be intended. It is not a compliance scan: for severities and standards use [Prowler or Powerpipe](docs/adr/0007-exposed.md). A type under `not_checked` is unknown, not safe. Queues, topics, keys and other policies are covered when the account has an [IAM Access Analyzer](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-getting-started.html) in that Region.
 
-A snapshot is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
+A snapshot, like the file from `exposed --save`, is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
 
 ## Use it from an agent
 
@@ -161,8 +171,8 @@ A client can narrow the targets but never add one. For agents that run shell com
 The format is a table on a terminal and compact JSON elsewhere. Choose with `--format table|compact|json|jsonl`. The [JSON Schema](schema/report.v1.json) defines the envelope, which [stays compatible](docs/adr/0005-v1-is-frozen.md).
 
 - `observed`, `matched` and `returned` count rows read, rows left after filters and records shown.
-- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`, or 20 per type in `trace`, `unused` and `exposed`) or `bytes` (`--bytes`).
-- `by_type` counts every match in a long `trace`, `unused` or `exposed` report. Name a type to list all of it.
+- `truncated` names the limit that cut a result: `source` (10,000 items per read), `records` (`--limit`, or 20 per type in `trace`, `unused`, `exposed` and `expiring`) or `bytes` (`--bytes`).
+- `by_type` counts every match in a long `trace`, `unused`, `exposed` or `expiring` report. Name a type to list all of it.
 - `partial` is true when anything failed or was cut.
 - `error` belongs to one scope and has a stable `code`, a `hint` and `retryable`. Other scopes still answer.
 - `freshness` is `live`, `may_be_cached` for Steampipe, or `local`.
@@ -177,7 +187,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
 [Apache-2.0](LICENSE). Not affiliated with Amazon Web Services or Turbot.

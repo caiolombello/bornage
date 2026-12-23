@@ -25,7 +25,7 @@ const (
 	Account
 	Domain  // a DNS name, possibly a wildcard
 	ELBName // arrives as an ELBv2 ARN, leaves as the name inside it
-	ARNName // the same for ECS and EKS, where a name is only unique inside its cluster: cluster/name
+	ARNName // the same for Lambda, ECS and EKS, where a name is only unique inside its cluster: cluster/name
 )
 
 // Withheld replaces a label that does not fit the safe alphabet. The record
@@ -39,7 +39,7 @@ var (
 	arnPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:([0-9]{12})?:[A-Za-z0-9._:/@+=,-]{1,512}$`) // a bucket ARN has no account
 	domainPattern  = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63}){0,10}$`)
 	elbPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:(?:loadbalancer/[a-z]+|targetgroup)/([A-Za-z0-9-]{1,32})/[0-9a-f]+$`)
-	arnNamePattern = regexp.MustCompile(`^arn:aws[a-z-]*:(?:ecs:[a-z0-9-]+:[0-9]{12}:(?:cluster|service)/([A-Za-z0-9_-]{1,255}(?:/[A-Za-z0-9_-]{1,255})?)|eks:[a-z0-9-]+:[0-9]{12}:nodegroup/([A-Za-z0-9_-]{1,100}/[A-Za-z0-9_-]{1,63})/[0-9a-f-]+)$`)
+	arnNamePattern = regexp.MustCompile(`^arn:aws[a-z-]*:(?:ecs:[a-z0-9-]+:[0-9]{12}:(?:cluster|service)/([A-Za-z0-9_-]{1,255}(?:/[A-Za-z0-9_-]{1,255})?)|eks:[a-z0-9-]+:[0-9]{12}:nodegroup/([A-Za-z0-9_-]{1,100}/[A-Za-z0-9_-]{1,63})/[0-9a-f-]+|lambda:[a-z0-9-]+:[0-9]{12}:function:([A-Za-z0-9_-]{1,140})(?::[A-Za-z0-9$_-]{1,128})?)$`)
 	accountPattern = regexp.MustCompile(`^[0-9]{12}$`)
 	numberPattern  = regexp.MustCompile(`^-?[0-9]{1,15}(\.[0-9]{1,6})?$`)
 	prefixes       = map[string]string{"instance": "i-", "vpc": "vpc-", "subnet": "subnet-", "security_group": "sg-",
@@ -137,7 +137,7 @@ func (f *Field) scalar(v any) (any, bool) {
 		return s, slugPattern.MatchString(s) // a filter or a saved snapshot
 	case ARNName:
 		if m := arnNamePattern.FindStringSubmatch(s); m != nil {
-			return m[1] + m[2], true
+			return m[1] + m[2] + m[3], true
 		}
 		return s, slugPattern.MatchString(s)
 	case CIDR:

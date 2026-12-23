@@ -85,6 +85,8 @@ type Result struct {
 	Sources   []Source `json:"sources,omitempty"` // the ones worth a look
 	// NotChecked names resource types that unused could not judge.
 	NotChecked []string `json:"not_checked,omitempty"`
+	// MonthlyUSD adds up the priced records of unused, before any limit.
+	MonthlyUSD *float64 `json:"monthly_usd,omitempty"`
 	Note       string   `json:"note,omitempty"`
 	ByType     []Record `json:"by_type,omitempty"` // counts before any limit
 	Records    []Record `json:"records"`
@@ -278,6 +280,9 @@ func table(r Report) ([]byte, error) {
 			}
 			fmt.Fprintf(&buf, "    %s\n", strings.Join(words, "  "))
 		}
+		if item.MonthlyUSD != nil {
+			fmt.Fprintf(&buf, "  about $%.2f a month at list price\n", *item.MonthlyUSD)
+		}
 		if len(item.NotChecked) > 0 {
 			fmt.Fprintf(&buf, "  ! not checked: %s\n", strings.Join(item.NotChecked, ", "))
 		}
@@ -314,6 +319,8 @@ func display(v any) string {
 			return "-"
 		}
 		return strings.Join(v, ",")
+	case float64:
+		return fmt.Sprintf("%.2f", v)
 	default:
 		return fmt.Sprint(v)
 	}
