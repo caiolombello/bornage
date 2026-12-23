@@ -447,6 +447,19 @@ func TestProcessFailures(t *testing.T) {
 	}
 }
 
+// A child that still holds the output for a moment, as on a busy machine, does
+// not turn a good answer into a failure.
+func TestOutputMayEndAfterTheProcess(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte("#!/bin/sh\n(sleep 1; printf late) &\nprintf early-\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, code := Execute(t.Context(), "aws"); string(out) != "early-late" || code != "" {
+		t.Fatalf("%q %s", out, code)
+	}
+}
+
 // Credential helpers run as grandchildren. Cancelling must reach them too.
 func TestCancelStopsGrandchildren(t *testing.T) {
 	dir := t.TempDir()

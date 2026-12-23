@@ -78,7 +78,9 @@ func Execute(ctx context.Context, tool string, args ...string) ([]byte, string) 
 	// Own process group, so cancellation also reaches credential helpers.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 250 * time.Millisecond
+	// How long the rest of the output may take after the process has ended. Too
+	// short, and a good answer counts as failed on a busy machine.
+	cmd.WaitDelay = 5 * time.Second
 	out, diag := &capped{}, &tail{}
 	cmd.Stdout, cmd.Stderr = out, diag
 	err = cmd.Run()

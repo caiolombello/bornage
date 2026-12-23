@@ -8,6 +8,7 @@
 - `bornage outdated` lists what EKS warns about before an upgrade, such as APIs in use that the next version removes, and add-ons behind the default for the Kubernetes version
 - Three more operations: EKS add-ons, EKS insights and their details. One more kind: `vulnerabilityreports`. Pods report `running_images`, with the digest that runs
 - The MCP server has the tools `bornage_vulnerable` for clusters and `bornage_outdated` for targets
+- A read no longer counts as failed on a busy machine when its output arrives a moment after the AWS CLI has ended
 - `bornage policy` needs to be applied again for `outdated`: it holds five new actions. `bornage policy --kubernetes` needs it if the Trivy Operator runs in the cluster. `bornage policy --vulnerable` prints the two optional ones for ECR
 
 ## 0.8.0 2026-12-23
