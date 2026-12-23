@@ -17,14 +17,19 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = str(ROOT / "bin/bornage")
 AWS = str(ROOT / "bin/fixtures/aws")
 BASE = ["--profile", "lab", "--region", "us-east-1", "--output", "json", "--no-cli-pager"]
-PAGE = ["--max-items", "1000", "--page-size", "100"]
+PAGE = ["--max-items", "10000", "--page-size"]
+SMALL = {"describe-route-tables"}  # EC2 lists with a page limit of 100
 QUERY = "Reservations[].Instances[].{id:InstanceId,state:State.Name,type:InstanceType}"
 TARGET = ["-t", "lab-east", "ec2", "describe-instances"]
 RUNS = 20
 
 
 def raw(service, command, *extra):
-    page = PAGE[:2] if service == "elbv2" else PAGE  # see NativePageSize in the catalog
+    page = [*PAGE, "1000" if service == "ec2" and command not in SMALL else "100"]
+    if service == "elbv2":  # see NativePageSize and Unpaged in the catalog
+        page = PAGE[:2]
+    if command == "describe-addresses":
+        page = []
     return [AWS, *BASE, service, command, *extra, *page]
 
 
@@ -36,10 +41,12 @@ CASES = {
         ("bornage aws --count-by", [[CLI, "aws", *TARGET, "--count-by", "instance_state"]]),
     ],
     "What uses one security group": [
-        ("AWS CLI, full JSON of the 10 lists", [raw(*c) for c in (
+        ("AWS CLI, full JSON of the 17 lists", [raw(*c) for c in (
             ("ec2", "describe-instances"), ("ec2", "describe-volumes"), ("ec2", "describe-security-groups"),
             ("ec2", "describe-network-interfaces"), ("ec2", "describe-subnets"), ("ec2", "describe-vpcs"),
-            ("elbv2", "describe-load-balancers"), ("autoscaling", "describe-auto-scaling-groups"),
+            ("ec2", "describe-route-tables"), ("ec2", "describe-internet-gateways"), ("ec2", "describe-nat-gateways"),
+            ("ec2", "describe-addresses"), ("ec2", "describe-vpc-endpoints"), ("elbv2", "describe-target-groups"),
+            ("rds", "describe-db-clusters"), ("elbv2", "describe-load-balancers"), ("autoscaling", "describe-auto-scaling-groups"),
             ("rds", "describe-db-instances"), ("lambda", "list-functions"))]),
         ("bornage trace", [[CLI, "trace", "-t", "lab-east", "sg-26709591c03e9cd19"]]),
     ],

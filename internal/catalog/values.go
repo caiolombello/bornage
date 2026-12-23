@@ -23,6 +23,8 @@ const (
 	IP
 	ARN
 	Account
+	Domain  // a DNS name, possibly a wildcard
+	ELBName // arrives as an ELBv2 ARN, leaves as the name inside it
 )
 
 // Withheld replaces a label that does not fit the safe alphabet. The record
@@ -34,10 +36,13 @@ var (
 	slugPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,139}$`)
 	textPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/@+=-]{0,127}$`)
 	arnPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:[A-Za-z0-9._:/@+=,-]{1,512}$`)
+	domainPattern  = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63}){0,10}$`)
+	elbPattern     = regexp.MustCompile(`^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:(?:loadbalancer/[a-z]+|targetgroup)/([A-Za-z0-9-]{1,32})/[0-9a-f]+$`)
 	accountPattern = regexp.MustCompile(`^[0-9]{12}$`)
 	numberPattern  = regexp.MustCompile(`^-?[0-9]{1,15}(\.[0-9]{1,6})?$`)
 	prefixes       = map[string]string{"instance": "i-", "vpc": "vpc-", "subnet": "subnet-", "security_group": "sg-",
-		"volume": "vol-", "network_interface": "eni-"}
+		"volume": "vol-", "network_interface": "eni-", "route_table": "rtb-", "internet_gateway": "igw-",
+		"nat_gateway": "nat-", "elastic_ip": "eipalloc-", "vpc_endpoint": "vpce-"}
 )
 
 // Prefix returns the ID prefix of a node type, or empty for named resources.
@@ -52,8 +57,17 @@ func (f *Field) Check(v any) (any, bool) {
 	if v == nil {
 		return []string{}, true
 	}
+	if s, ok := v.(string); ok && f.Comma {
+		var parts []any
+		for part := range strings.SplitSeq(s, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				parts = append(parts, part)
+			}
+		}
+		v = parts
+	}
 	items, ok := v.([]any)
-	if !ok || len(items) > 1000 {
+	if !ok || len(items) > 10000 {
 		return nil, false
 	}
 	out := make([]string, 0, len(items))
@@ -102,6 +116,13 @@ func (f *Field) scalar(v any) (any, bool) {
 		return s, accountPattern.MatchString(s)
 	case ARN:
 		return s, arnPattern.MatchString(s)
+	case Domain:
+		return s, len(s) <= 253 && domainPattern.MatchString(s)
+	case ELBName:
+		if m := elbPattern.FindStringSubmatch(s); m != nil {
+			return m[1], true
+		}
+		return s, slugPattern.MatchString(s) // a filter or a saved snapshot
 	case CIDR:
 		p, err := netip.ParsePrefix(s)
 		return s, err == nil && p.String() == s

@@ -52,10 +52,21 @@ func TestDeniedBeforeAnythingStarts(t *testing.T) {
 		{"aws", "-t", "lab-east", "ec2", "describe-instances;DO_NOT_PRINT"}, {"aws", "-t", "lab-east", "ec2", "describe-instances", "--", "--debug"},
 		{"query", "select * from aws_vpc"}, {"query", "-t", "expired", "select * from aws_vpc"}, {"query", "-t", "lab-east", "DO_NOT_PRINT"},
 		{"trace", "orders"}, {"trace", "-g", "sandbox", "orders"}, {"trace", "-t", "lab-east", "orders", "--depth", "7"},
-		{"doctor", "--live"}, {"doctor", "-t", "lab-east"}, {"policy", "--operation", "DO_NOT_PRINT"}, {"ops", "ec2"}, {"mcp"},
+		{"doctor", "--live"}, {"doctor", "-t", "lab-east"}, {"policy", "--operation", "DO_NOT_PRINT"}, {"ops", "DO_NOT_PRINT"}, {"ops", "ec2", "describe-vpcs", "x"}, {"mcp"},
 		{"DO_NOT_PRINT"}, {"--DO_NOT_PRINT"}, {"config", "init"},
 	} {
 		invoke(t, deny, 2, args...)
+	}
+}
+
+func TestFieldErrorsNameWhatExists(t *testing.T) {
+	fixturetest.Install(t)
+	for want, extra := range map[string]string{"instance_id, instance_state": "--fields=DO_NOT_PRINT", "subnet_id, vpc_id": "--where=DO_NOT_PRINT=1",
+		"instance_state=pending|running": "--where=instance_state=DO_NOT_PRINT", "launch_time": "--count-by=DO_NOT_PRINT"} {
+		var out, errs bytes.Buffer
+		if code := runTest(t.Context(), nil, &out, &errs, []string{"aws", "-t", "lab-east", "ec2", "describe-instances", extra}); code != 2 || !strings.Contains(errs.String(), want) || strings.Contains(errs.String(), "DO_NOT_PRINT") {
+			t.Error(extra, code, errs.String())
+		}
 	}
 }
 
@@ -75,13 +86,20 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 	}{
 		{0, []string{"doctor"}}, {0, []string{"doctor", "--live", "-g", "sandbox"}}, {1, []string{"doctor", "--live", "-t", "expired"}},
 		{0, []string{"target", "list"}}, {0, []string{"profile", "list"}}, {0, []string{"context", "list"}},
-		{0, []string{"ops"}}, {0, []string{"ops", "ec2", "describe-instances"}},
+		{0, []string{"ops"}}, {0, []string{"ops", "ec2"}}, {0, []string{"ops", "ec2", "describe-instances"}},
 		{0, []string{"aws", "-g", "sandbox", "ec2", "describe-instances", "--limit", "120"}},
 		{0, []string{"aws", "-t", "lab-east", "ec2", "describe-volumes", "--count-by", "encrypted", "-w", "state=available"}},
 		{1, []string{"aws", "-t", "denied", "-t", "lab-east", "rds", "describe-db-instances", "--fields", "*"}},
 		{0, []string{"query", "-t", "lab-east", "select name from aws_vpc"}},
+		{0, []string{"diff", "BEFORE", "-t", "lab-east"}}, {1, []string{"diff", "DENIED", "-t", "denied"}},
 		{0, []string{"trace", "-t", "lab-east", "orders"}}, {1, []string{"trace", "-t", "denied", "orders"}},
 	} {
+		for i, arg := range tc.args {
+			if target := map[string]string{"BEFORE": "lab-east", "DENIED": "denied"}[arg]; target != "" {
+				tc.args[i] = filepath.Join(t.TempDir(), "snapshot.json")
+				invoke(t, engine.Execute, tc.exit, "snapshot", "-t", target, tc.args[i])
+			}
+		}
 		for _, format := range []string{"compact", "json", "jsonl"} {
 			d := json.NewDecoder(strings.NewReader(invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", format)...)))
 			for d.More() {
@@ -97,6 +115,60 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		if out := invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", "table")...); strings.HasPrefix(out, "{") {
 			t.Fatal("table printed JSON")
 		}
+	}
+}
+
+func TestSnapshotAndDiff(t *testing.T) {
+	dir := filepath.Dir(fixturetest.Install(t))
+	before, after := filepath.Join(dir, "before.json"), filepath.Join(dir, "after.json")
+	invoke(t, engine.Execute, 0, "snapshot", "-t", "lab-east", before)
+	if info, err := os.Stat(before); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal(info, err)
+	}
+	invoke(t, nil, 2, "snapshot", "-t", "lab-east", before) // never overwritten
+	if out := invoke(t, engine.Execute, 0, "diff", before, "-t", "lab-east"); !strings.Contains(out, `"matched":0`) || !strings.Contains(out, `"live"`) {
+		t.Fatal(out)
+	}
+	data, err := os.ReadFile(before)
+	if err != nil || bytes.Contains(data, []byte("DO_NOT_PRINT")) {
+		t.Fatal("snapshot holds a dropped field", err)
+	}
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(after, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(strings.Replace(string(data), `"instance_state":"running"`, `"instance_state":"stopped"`, 1))
+	if out := invoke(t, nil, 0, "diff", before, after); !strings.Contains(out, `"field":"instance_state","before":"running","after":"stopped"`) || !strings.Contains(out, `"matched":1`) {
+		t.Fatal(out)
+	}
+	// A saved file is no more trusted than an adapter.
+	for _, bad := range []string{"", "{}", string(data) + "{}", strings.Replace(string(data), "bornage-snapshot/v1", "x", 1),
+		strings.Replace(string(data), `"instance_state":"running"`, `"instance_state":"DO_NOT_PRINT; x"`, 1)} {
+		write(bad)
+		invoke(t, nil, 2, "diff", before, after)
+	}
+	invoke(t, nil, 2, "diff", before)
+	invoke(t, nil, 2, "diff", before, "-t", "demo-west")
+	invoke(t, nil, 2, "diff", before, before, "-t", "lab-east")
+	invoke(t, nil, 2, "diff", before, filepath.Join(dir, "DO_NOT_PRINT"))
+	invoke(t, nil, 2, "snapshot", "-g", "sandbox", filepath.Join(dir, "two.json"))
+	// Nothing was read, so nothing is left behind.
+	invoke(t, engine.Execute, 1, "snapshot", "-t", "wrong-role", filepath.Join(dir, "none.json"))
+	for _, name := range []string{"two.json", "none.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Error(name, "was left behind")
+		}
+	}
+	var out, errs bytes.Buffer
+	if code := runTest(t.Context(), engine.Execute, &out, &errs, []string{"snapshot", "-t", "demo-west", "--operation", "ec2 describe-vpcs", "-"}); code != 0 || !strings.HasPrefix(out.String(), `{"schema":"bornage-snapshot/v1"`) {
+		t.Fatal(code, errs.String())
+	}
+	errs.Reset()
+	piped := &app{run: engine.Execute, in: &out, out: &bytes.Buffer{}}
+	if code := run(t.Context(), []string{"diff", "-", "-t", "demo-west"}, piped, &errs); code != 0 {
+		t.Fatal(code, errs.String())
 	}
 }
 

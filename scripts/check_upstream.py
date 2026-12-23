@@ -17,7 +17,7 @@ from botocore import xform_name
 PLUGIN = "v1.38.2"
 SOURCE = f"https://raw.githubusercontent.com/turbot/steampipe-plugin-aws/{PLUGIN}/aws/table_%s.go"
 COMMON = {"account_id", "region"}
-WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0"}
+WORLD = {"Key": "Name", "CidrIp": "0.0.0.0/0", "DestinationCidrBlock": "0.0.0.0/0"}
 
 
 def sample(shape, name="", depth=0):
@@ -57,22 +57,34 @@ def main():
             errors.append(f"{label}: IAM action {op['Action']} does not match {names[0]}")
         pages = loader.load_service_model(op["Service"], "paginators-1")["pagination"].get(names[0])
         result = pages and pages["result_key"]
-        if not pages or "limit_key" not in pages or (op["Group"] or op["Items"]) not in ([result] if isinstance(result, str) else result):
+        if op["Unpaged"] != (pages is None):
+            errors.append(f"{label}: Unpaged does not match the API")
+        elif op["Unpaged"]:
+            pass
+        elif "limit_key" not in pages or (op["Group"] or op["Items"]) not in ([result] if isinstance(result, str) else result):
             errors.append(f"{label}: --max-items or --page-size does not apply to the projected list")
+        limit = pages and operation.input_shape.members[pages["limit_key"]].metadata.get("max")
+        if limit and not op["NativePageSize"] and (op["PageSize"] or 100) > limit:
+            errors.append(f"{label}: page size is above the API maximum of {limit}")
         if op["NativePageSize"] != bool(pages and pages.get("limit_key") == "PageSize"):
             errors.append(f"{label}: NativePageSize does not match the API, the AWS CLI would refuse the read")
-        rows = jmespath.search(op["Projection"], sample(operation.output_shape))["rows"]
-        row = rows[0]["_items"][0] if op["Group"] else rows[0]
+        row = {}
+        for WORLD["GatewayId"] in ("igw-x", "vpce-x"):  # routes hold several kinds of ID in one member
+            rows = jmespath.search(op["Projection"], sample(operation.output_shape))["rows"]
+            for k, v in (rows[0]["_items"][0] if op["Group"] else rows[0]).items():
+                row[k] = v if row.get(k) in (None, []) else row[k]
         if op["Owner"] and not rows[0]["_owner"]:
             errors.append(f"{label}: owner path is empty")
         top = operation.output_shape.members[op["Group"] or op["Items"]].member
         item = top.members[op["Items"]].member if op["Group"] else top
         for field in op["Fields"]:
             value = row[field["Name"]]
-            if value in (None, []) or (field["List"] != isinstance(value, list)):
+            if value in (None, []) or ((field["List"] and not field["Comma"]) != isinstance(value, list)):
                 errors.append(f"{label}: {field['Name']} is empty or has the wrong shape")
             if field["Enum"] and set(field["Enum"]) - set(enum(item, field["Path"])):
                 errors.append(f"{label}: {field['Name']} accepts values AWS does not define")
+        if op["Service"] == "acm" and op["Extra"][1] != "keyTypes=" + ",".join(item.members["KeyAlgorithm"].enum):
+            errors.append(f"{label}: --includes does not name every key type, some certificates would be hidden")
         if not op["Table"]:
             continue
         with urllib.request.urlopen(SOURCE % op["Table"], timeout=30) as r:

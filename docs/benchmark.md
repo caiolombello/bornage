@@ -4,15 +4,15 @@ Synthetic data, one Linux x86_64 machine with 16 CPUs, median of 20 runs on 2026
 
 | 100 instances | Output | Time |
 | --- | ---: | ---: |
-| AWS CLI, full JSON | 401,230 bytes | 11.5 ms |
-| AWS CLI, hand-written `--query` for the same three fields | 10,640 bytes | 8.2 ms |
-| `bornage aws` | 9,635 bytes | 16.9 ms |
-| `bornage aws --count-by instance_state` | 404 bytes | 16.8 ms |
+| AWS CLI, full JSON | 401,230 bytes | 12.6 ms |
+| AWS CLI, hand-written `--query` for the same three fields | 10,640 bytes | 9.1 ms |
+| `bornage aws` | 9,635 bytes | 18.6 ms |
+| `bornage aws --count-by instance_state` | 404 bytes | 18.2 ms |
 
 | What uses one security group | Output | Time |
 | --- | ---: | ---: |
-| AWS CLI, full JSON of the 10 lists, one after another | 593,061 bytes | 41.6 ms |
-| `bornage trace` | 1,858 bytes | 21.8 ms |
+| AWS CLI, full JSON of the 17 lists, one after another | 609,483 bytes | 69.0 ms |
+| `bornage trace` | 1,517 bytes | 31.5 ms |
 
 ## What this shows
 
@@ -22,7 +22,9 @@ Synthetic data, one Linux x86_64 machine with 16 CPUs, median of 20 runs on 2026
 
 ## What it does not show
 
-The fake adapters start in milliseconds and use no network. The real AWS CLI takes much longer to start, so these times say nothing about production. The size of a real response depends on your resources. Tokens were not measured, because the count depends on the model.
+The fake adapters start in milliseconds and use no network. The real AWS CLI takes much longer to start, so these times say nothing about production. The size of a real response depends on your resources. The table compares with full JSON. An agent that writes a good `--query` gets much less than that, see [the agent evaluation](agent-evaluation.md).
+
+Against a small live account on the same day, one read took about 3 seconds and `trace` about 7. Most of that is the AWS CLI starting and signing in, once per read.
 
 ## Reproduce
 

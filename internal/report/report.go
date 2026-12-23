@@ -80,19 +80,27 @@ type Result struct {
 	Matched   int      `json:"matched"`  // rows left after filters
 	Returned  int      `json:"returned"` // records in this report
 	Truncated []string `json:"truncated"`
-	Sources   []Source `json:"sources,omitempty"`
+	Reads     int      `json:"reads,omitempty"`   // upstream reads behind this result
+	Sources   []Source `json:"sources,omitempty"` // the ones worth a look
 	Records   []Record `json:"records"`
 }
 
+// Compared holds when the two sides of a diff were read.
+type Compared struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
 type Report struct {
-	Schema    string   `json:"schema"`
-	Operation string   `json:"operation"`
-	Finished  string   `json:"finished_at"`
-	Freshness string   `json:"freshness"`
-	Filter    []string `json:"filter,omitempty"`
-	CountBy   string   `json:"count_by,omitempty"`
-	Partial   bool     `json:"partial"`
-	Results   []Result `json:"results"`
+	Schema    string    `json:"schema"`
+	Operation string    `json:"operation"`
+	Finished  string    `json:"finished_at"`
+	Freshness string    `json:"freshness"`
+	Filter    []string  `json:"filter,omitempty"`
+	CountBy   string    `json:"count_by,omitempty"`
+	Compared  *Compared `json:"compared,omitempty"`
+	Partial   bool      `json:"partial"`
+	Results   []Result  `json:"results"`
 }
 
 // Failed reports whether any scope or upstream source failed.
@@ -252,7 +260,11 @@ func table(r Report) ([]byte, error) {
 			if r.CountBy != "" {
 				unit = "groups"
 			}
-			fmt.Fprintf(&buf, "  %d %s, %d matched, %d observed\n", item.Returned, unit, item.Matched, item.Observed)
+			if r.Operation == "snapshot" {
+				fmt.Fprintf(&buf, "  %d resources saved from %d operations\n", item.Observed, item.Reads)
+			} else {
+				fmt.Fprintf(&buf, "  %d %s, %d matched, %d observed\n", item.Returned, unit, item.Matched, item.Observed)
+			}
 		}
 		for _, t := range item.Truncated {
 			fmt.Fprintf(&buf, "  ! incomplete: %s\n", truncation[t])

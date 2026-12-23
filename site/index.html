@@ -42,10 +42,13 @@
 DIRECTION       TYPE                ID                      VIA
 references      security_group      sg-522a3c344bb7d9096    ingress_group_ids
 references      vpc                 vpc-2eaab44b18419b310   vpc_id
+referenced_by   db_cluster          <mark>ledger</mark>                  security_group_ids
+referenced_by   db_instance         <mark>ledger-1</mark>                security_group_ids
+referenced_by   db_instance         <mark>ledger-2</mark>                security_group_ids
 referenced_by   db_instance         <mark>orders</mark>                  security_group_ids
 referenced_by   db_instance         <mark>reporting</mark>               security_group_ids
 referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
-  6 returned, 6 matched, 330 observed</pre>
+  9 returned, 9 matched, 349 observed</pre>
     </div>
     <p class="note">Synthetic account. Two columns and one row are omitted here for width.</p>
   </figure>
@@ -91,7 +94,7 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
   <h2>Limits it holds</h2>
   <p class="intro">A dedicated read-only IAM role is still your main control. bornage prints the policy for it with <code>bornage policy</code>.</p>
   <ul class="rules">
-    <li><strong>Eleven operations.</strong> Instances, volumes, security groups, interfaces, subnets, VPCs, load balancers, scaling groups, databases, functions and metric alarms. Nothing else runs.</li>
+    <li><strong>Nineteen operations.</strong> Instances and volumes, the network from VPC to Elastic IP, load balancers and target groups, scaling groups, databases, certificates, functions and metric alarms. Nothing else runs.</li>
     <li><strong>Declared fields only.</strong> Lambda environment variables, free-text descriptions and every tag except Name are dropped before bornage sees them.</li>
     <li><strong>No passthrough.</strong> Profiles, endpoints and AWS flags cannot be set from the command line. SQL is parsed and written again.</li>
     <li><strong>No default account.</strong> There is no wildcard and no “all”. A target you did not name is not read.</li>
@@ -125,7 +128,7 @@ referenced_by   network_interface   eni-307aa08745350c86b   security_group_ids
       </tbody>
     </table>
   </div>
-  <p class="after">If you already write your own <code>--query</code>, listing rows saves you little. Counting and tracing are where the size drops.</p>
+  <p class="after">If you already write your own <code>--query</code>, listing rows saves you little. Counting and tracing are where the size drops. In a <a href="https://github.com/caiolombello/bornage/blob/main/docs/agent-evaluation.md">test with two models</a>, the smaller one was right more often with bornage. The larger one did as well with the AWS CLI, for fewer tokens.</p>
 </section>
 
 <section id="start">

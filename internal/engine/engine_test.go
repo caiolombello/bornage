@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -125,7 +126,7 @@ func TestFiltersAndCounts(t *testing.T) {
 		{Operation: "ec2 describe-instances", Where: []string{"instance_id=x'||'"}}:           ErrFilter,
 		{Operation: "ec2 describe-security-groups", Where: []string{"world_open_rules=lots"}}: ErrFilter,
 	} {
-		if _, err := e.Inventory(t.Context(), lab, *in); err != want {
+		if _, err := e.Inventory(t.Context(), lab, *in); !errors.Is(err, want) || strings.Contains(err.Error(), "lots") {
 			t.Errorf("%+v: %v", *in, err)
 		}
 	}
@@ -225,19 +226,41 @@ func TestRejectsUntrustedReplies(t *testing.T) {
 
 func TestSourceLimitIsReported(t *testing.T) {
 	var rows []string
-	for i := range 1001 {
+	for i := range 10001 {
 		rows = append(rows, fmt.Sprintf(`{"account_id":"111111111111","region":"us-east-1","volume_id":"vol-%017x"}`, i))
 	}
 	e := setup(t, func(_ context.Context, _ string, a ...string) ([]byte, string) {
-		if !strings.HasSuffix(a[1], " ORDER BY volume_id LIMIT 1001") {
+		if !strings.HasSuffix(a[1], " ORDER BY volume_id LIMIT 10001") {
 			t.Error(a)
 		}
 		return []byte(`{"rows":[` + strings.Join(rows, ",") + `]}`), ""
 	})
 	rep, err := e.Query(t.Context(), pick(t, e, "lab-east"), "select volume_id from aws_ebs_volume limit 5")
 	res := rep.Results[0]
-	if err != nil || res.Observed != 1000 || len(res.Records) != 5 || !slices.Equal(res.Truncated, []string{"source", "records"}) {
+	if err != nil || res.Observed != 10000 || len(res.Records) != 5 || !slices.Equal(res.Truncated, []string{"source", "records"}) {
 		t.Fatal(err, res.Observed, len(res.Records), res.Truncated)
+	}
+}
+
+// An operation without a paginator can return more than one read should.
+func TestUnpagedOperationIsCapped(t *testing.T) {
+	var rows []string
+	for i := range 10001 {
+		rows = append(rows, fmt.Sprintf(`{"allocation_id":"eipalloc-%017x","public_ip":null,"associated":false}`, 10000-i))
+	}
+	e := setup(t, func(_ context.Context, _ string, a ...string) ([]byte, string) {
+		if slices.Contains(a, "sts") {
+			return []byte(caller), ""
+		}
+		if slices.Contains(a, "--max-items") || slices.Contains(a, "--page-size") {
+			t.Error("paging options sent", a)
+		}
+		return []byte(`{"rows":[` + strings.Join(rows, ",") + `],"more":false}`), ""
+	})
+	rep, err := e.Inventory(t.Context(), pick(t, e, "lab-east"), Inventory{Operation: "ec2 describe-addresses"})
+	res := rep.Results[0]
+	if err != nil || res.Observed != 10000 || !slices.Equal(res.Truncated, []string{"source"}) || res.Records[0].Get("allocation_id") != "eipalloc-00000000000000000" {
+		t.Fatal(err, res.Observed, res.Truncated)
 	}
 }
 
@@ -263,7 +286,7 @@ func TestSQLGrammar(t *testing.T) {
 	}
 	got := scopedSQL(config.Target{Account: "111111111111", Region: "us-east-1", Connection: "lab"}, r)
 	want := `SELECT account_id, region, volume_id, tags ->> 'Name' AS name, size, encrypted FROM "lab".aws_ebs_volume` +
-		` WHERE account_id = '111111111111' AND region = 'us-east-1' AND encrypted = false AND tags ->> 'Name' = 'a b' ORDER BY volume_id LIMIT 1001`
+		` WHERE account_id = '111111111111' AND region = 'us-east-1' AND encrypted = false AND tags ->> 'Name' = 'a b' ORDER BY volume_id LIMIT 10001`
 	if got != want {
 		t.Fatal(got)
 	}
@@ -274,7 +297,7 @@ func FuzzSQL(f *testing.F) {
 	for _, s := range []string{"select * from aws_vpc", "select name from aws_ebs_volume where size = 5 limit 3", "select * from aws_vpc where is_default = true", "select '", "select * from aws_vpc where name = 'x' and vpc_id = 'vpc-00000000'"} {
 		f.Add(s)
 	}
-	shape := regexp.MustCompile(`^SELECT account_id, region(, [a-z_]+|, (tags ->> 'Name'|host\([a-z_]+\)|[a-z_]+::(int|text)) AS [a-z_]+)+ FROM "c"\.aws_[a-z0-9_]+ WHERE account_id = '111111111111' AND region = 'us-east-1'( AND (tags ->> 'Name'|host\([a-z_]+\)|[a-z_]+(::(int|text))?) = ('[A-Za-z0-9 ._:/@+=,-]+'|-?[0-9.]+|true|false))* ORDER BY [a-z_]+ LIMIT 1001$`)
+	shape := regexp.MustCompile(`^SELECT account_id, region(, [a-z_]+|, (tags ->> 'Name'|host\([a-z_]+\)|[a-z_]+::(int|text)) AS [a-z_]+)+ FROM "c"\.aws_[a-z0-9_]+ WHERE account_id = '111111111111' AND region = 'us-east-1'( AND (tags ->> 'Name'|host\([a-z_]+\)|[a-z_]+(::(int|text))?) = ('[A-Za-z0-9 ._:/@+=,-]+'|-?[0-9.]+|true|false))* ORDER BY [a-z_]+ LIMIT 10001$`)
 	f.Fuzz(func(t *testing.T, s string) {
 		r, _, ok := parseSQL(s)
 		if !ok {
@@ -316,6 +339,19 @@ func TestTrace(t *testing.T) {
 	host := run("lab-east", "instance/"+fixture.ID(lab, "i-", "checkout-01"), 1)
 	if !has(host, "referenced_by", "auto_scaling_group", "checkout") || !has(host, "referenced_by", "volume", fixture.ID(lab, "vol-", "checkout-01")) {
 		t.Fatal(host.Records)
+	}
+	// A private subnet reaches the internet through its route table, the NAT
+	// gateway and the Elastic IP behind it.
+	egress := run("lab-east", fixture.ID(lab, "eipalloc-", "egress"), 3)
+	if !has(egress, "referenced_by", "nat_gateway", fixture.ID(lab, "nat-", "main")) || !has(egress, "referenced_by", "route_table", fixture.ID(lab, "rtb-", "private")) {
+		t.Fatal(egress.Records)
+	}
+	// ARNs meet named resources on their name.
+	if got := run("lab-east", "load_balancer/storefront", 2); !has(got, "referenced_by", "target_group", "checkout-web") || !has(got, "referenced_by", "auto_scaling_group", "checkout") {
+		t.Fatal(got.Records)
+	}
+	if got := run("lab-east", "ledger-1", 1); !has(got, "referenced_by", "db_cluster", "ledger") {
+		t.Fatal(got.Records)
 	}
 	if got := run("lab-east", "sg-00000000", 3); code(got) != "not_found" {
 		t.Fatal(code(got))

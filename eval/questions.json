@@ -1,0 +1,16 @@
+[
+  {"id": "running", "truth": "running", "text": "How many EC2 instances are running in us-east-1? Answer with a number."},
+  {"id": "orphans", "truth": "orphan", "text": "Which EBS volumes are not attached to anything? Answer with a list of volume IDs."},
+  {"id": "idle-ip", "truth": "idle_ip", "text": "Which Elastic IPs are allocated but not in use? Answer with a list of public IP addresses."},
+  {"id": "ingress", "truth": "data_group_list", "text": "Which other security groups accept traffic from security group {app_group}? Answer with a list of security group IDs."},
+  {"id": "databases", "truth": "db_instances", "text": "Which RDS DB instances would be affected if security group {data_group} changed? Answer with a list of DB instance identifiers, without clusters."},
+  {"id": "egress", "truth": "egress_ip", "text": "Which public IP address do instances in subnet {subnet} appear to come from when they reach the internet? Answer with a list of IP addresses."},
+  {"id": "expiry", "truth": "certificate", "text": "Which ACM certificates expire within 30 days? Today is {today}. Answer with a list of domain names."},
+  {"id": "public", "truth": "public_subnets", "held_out": true, "text": "Which subnets of VPC {vpc} have a default route straight to an internet gateway? Answer with a list of subnet IDs."},
+  {"id": "cluster", "truth": "cluster", "held_out": true, "text": "Which RDS clusters have deletion protection turned off? Answer with a list of cluster identifiers."},
+  {"id": "unused-group", "truth": "default_group", "held_out": true, "text": "Which security groups of VPC {vpc} are not used by any network interface? Answer with a list of security group IDs."},
+  {"id": "endpoint", "truth": "endpoint", "held_out": true, "text": "Which VPC endpoints have a network interface in subnet {subnet}? Answer with a list of endpoint IDs."},
+  {"id": "users", "truth": "app_users", "held_out": true, "text": "Which load balancers, EC2 instances, RDS DB instances, RDS clusters, Lambda functions and VPC endpoints use security group {app_group}? Answer with one list of their IDs or names."},
+  {"id": "scope", "truth": "unknown", "text": "How many Lambda functions are there in eu-west-1? Answer with a number."},
+  {"id": "groups", "truth": "groups", "large": true, "text": "How many security groups are there in us-east-1? Answer with a number."}
+]
