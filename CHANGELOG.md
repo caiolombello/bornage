@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `bornage config init --profile NAME=PROFILE` writes the config from AWS profiles that you name, with the account and role that AWS returns for each. It writes nothing unless all of them answer, says what each one needs, and never signs in or changes an existing config. Without `--profile` it writes the same starter as before
+- `bornage config profiles` lists the AWS profiles on the machine, to choose from
+- A session from `aws login` that ended is `session_expired`, and an AWS config that cannot be parsed is `aws_config_invalid`. Both were `adapter_failed`
+
 ## 0.10.0 2026-12-23
 
 - **Fixed:** `vulnerable` called an image `none_known` when Amazon Inspector listed nothing for it. Inspector answers the same when it recognized nothing in the image, and for some minutes after a push. Such an image is now `not_verified` with `unconfirmed` as the reason. This affects 0.9.0, for images in Amazon ECR

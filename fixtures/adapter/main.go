@@ -64,6 +64,27 @@ func aws(args []string) {
 		fmt.Println("aws-cli/2.31.0 Python/3.13.7 fixture")
 		return
 	}
+	if quiet := []string{"--output", "json", "--no-cli-pager", "--no-cli-auto-prompt"}; slices.Contains(args, "configure") {
+		if slices.Equal(args, append(quiet, "configure", "list-profiles")) {
+			for _, name := range slices.Sorted(maps.Keys(fixture.Accounts)) {
+				fmt.Println(name)
+			}
+			fmt.Println(fixture.Secret + " with spaces")
+			return
+		}
+		if len(args) != 9 || args[0] != "--profile" || !slices.Equal(args[2:], append(quiet, "configure", "get", "region")) {
+			fail(252, "unexpected arguments")
+		}
+		account, ok := fixture.Accounts[args[1]]
+		if !ok {
+			fail(255, "The config profile ("+args[1]+") could not be found")
+		}
+		if account.Region == "" {
+			os.Exit(1) // the AWS CLI says nothing either
+		}
+		fmt.Println(account.Region)
+		return
+	}
 	if len(args) < 9 || args[0] != "--profile" || args[2] != "--region" || !slices.Equal(args[4:7], []string{"--output", "json", "--no-cli-pager"}) {
 		fail(252, "unexpected arguments")
 	}
@@ -71,7 +92,7 @@ func aws(args []string) {
 	if !ok {
 		fail(255, "The config profile ("+args[1]+") could not be found")
 	}
-	if account.Region != args[3] {
+	if account.Region != args[3] && account.Region != "" {
 		fail(252, "unexpected Region")
 	}
 	rest := args[7:]
@@ -88,7 +109,11 @@ func aws(args []string) {
 	}
 	var data any
 	if operation == "sts get-caller-identity" {
-		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"}
+		arn := "arn:aws:sts::" + account.ID + ":assumed-role/BornageReadOnly/fixture"
+		if args[1] == "person" {
+			arn = "arn:aws:iam::" + account.ID + ":user/" + fixture.Secret
+		}
+		data = map[string]any{"UserId": fixture.Secret, "Account": account.ID, "Arn": arn}
 	} else if op := lookup(operation); op != nil {
 		given := map[string][]string{}
 		if !op.Unpaged {

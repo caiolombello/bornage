@@ -101,8 +101,9 @@ func TestScopeAndTypeErrorsNameWhatExists(t *testing.T) {
 	}
 }
 
-func TestReportsMatchTheirSchema(t *testing.T) {
-	fixturetest.Install(t)
+// validate checks one report, or one on each line, against the schema.
+func validate(t *testing.T, out string, args ...string) {
+	t.Helper()
 	var s jsonschema.Schema
 	if err := json.Unmarshal(schema.Report, &s); err != nil {
 		t.Fatal(err)
@@ -111,6 +112,19 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for d := json.NewDecoder(strings.NewReader(out)); d.More(); {
+		var v any
+		if err := d.Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolved.Validate(v); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+}
+
+func TestReportsMatchTheirSchema(t *testing.T) {
+	fixturetest.Install(t)
 	for _, tc := range []struct {
 		exit int
 		args []string
@@ -144,16 +158,7 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 			}
 		}
 		for _, format := range []string{"compact", "json", "jsonl"} {
-			d := json.NewDecoder(strings.NewReader(invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", format)...)))
-			for d.More() {
-				var v any
-				if err := d.Decode(&v); err != nil {
-					t.Fatal(err)
-				}
-				if err := resolved.Validate(v); err != nil {
-					t.Fatalf("%v: %v", tc.args, err)
-				}
-			}
+			validate(t, invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", format)...), tc.args...)
 		}
 		if out := invoke(t, engine.Execute, tc.exit, append(tc.args, "-o", "table")...); strings.HasPrefix(out, "{") {
 			t.Fatal("table printed JSON")

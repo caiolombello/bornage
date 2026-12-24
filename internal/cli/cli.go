@@ -48,7 +48,7 @@ var (
 // printable lists every error allowed on stderr. Anything else, including
 // Cobra diagnostics that quote user input, collapses into errUsage.
 var printable = []error{
-	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrClusters, config.ErrExists, config.ErrWrite,
+	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrClusters, config.ErrExists, config.ErrWrite, config.ErrProfiles, config.ErrNames, config.ErrRegion,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
 	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrWithin, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
@@ -119,14 +119,7 @@ func (a *app) emit(r report.Report, err error) error {
 	if err != nil {
 		return err
 	}
-	o := a.output
-	if o.Format == "auto" {
-		o.Format = "compact"
-		if a.terminal {
-			o.Format = "table"
-		}
-	}
-	data, err := report.Render(r, o)
+	data, err := a.render(r)
 	if err != nil {
 		return err
 	}
@@ -135,6 +128,17 @@ func (a *app) emit(r report.Report, err error) error {
 	}
 	a.failed = r.Failed()
 	return nil
+}
+
+func (a *app) render(r report.Report) ([]byte, error) {
+	o := a.output
+	if o.Format == "auto" {
+		o.Format = "compact"
+		if a.terminal {
+			o.Format = "table"
+		}
+	}
+	return report.Render(r, o)
 }
 
 // check rejects bad output options before any adapter starts.
@@ -1049,15 +1053,83 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 func (a *app) configCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "config", Short: "Manage the bornage config file", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
-	cmd.AddCommand(&cobra.Command{Use: "init", Short: "Write a starter config, never overwriting one", Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			path := config.Path()
+	cmd.AddCommand(a.initCmd(), a.runFlags(&cobra.Command{Use: "profiles", Short: "List the AWS profiles on this machine, to choose from",
+		Long: `List the AWS profiles on this machine, to choose from.
+
+The AWS CLI reads the names from its own config. Nothing is contacted, and no
+profile can be read by bornage until it is in the bornage config.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.check(); err != nil {
+				return err
+			}
+			return a.emit(a.engine(&config.Config{}, "cli").Profiles(cmd.Context()))
+		}}))
+	return cmd
+}
+
+func (a *app) initCmd() *cobra.Command {
+	var profiles []string
+	var region string
+	cmd := &cobra.Command{Use: "init", Short: "Write a config, from the AWS profiles you name or to fill in",
+		Long: `Write a config, from the AWS profiles you name or to fill in.
+
+With --profile it asks AWS for the account and role behind each profile and
+writes them down, so that bornage refuses the profile if it ever leads
+elsewhere. It writes nothing unless every profile answers, and signs in to
+none. Without --profile it writes an example for you to edit.
+
+An existing config is never changed.`,
+		Example: `  bornage config profiles
+  bornage config init --profile sandbox --profile prod=company-production
+  bornage config init --profile sandbox --region sa-east-1`,
+		Args: cobra.NoArgs}
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		path := config.Path()
+		given := cmd.Flags().Changed
+		if !given("profile") {
+			if given("region") {
+				return config.ErrRegion
+			}
 			if err := config.Init(path); err != nil {
 				return err
 			}
 			return a.write([]byte("Wrote " + path + "\nReplace the placeholder values, then run: bornage doctor\n"))
-		}})
-	return cmd
+		}
+		if err := a.check(); err != nil {
+			return err
+		}
+		chosen, err := config.Choices(profiles)
+		if err != nil {
+			return err
+		}
+		if given("region") && !config.ValidRegion(region) {
+			return config.ErrRegion
+		}
+		if err := config.Absent(path); err != nil {
+			return err
+		}
+		targets, rep, err := a.engine(&config.Config{}, "cli").Setup(cmd.Context(), chosen, region)
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			return a.emit(rep, nil)
+		}
+		rep.Results[0].Note = "Wrote " + path + ". Check that these are the accounts and roles you mean. If a role may do more than read, give bornage one of its own, see: bornage policy"
+		// A report that does not fit --bytes must fail before the file exists.
+		data, err := a.render(rep)
+		if err != nil {
+			return err
+		}
+		if err := config.Create(path, targets); err != nil {
+			return err
+		}
+		return a.write(data)
+	}
+	cmd.Flags().StringArrayVar(&profiles, "profile", nil, "AWS profile to include, as PROFILE or NAME=PROFILE, repeatable")
+	cmd.Flags().StringVar(&region, "region", "", "Region for all of them, instead of the one in each profile")
+	return a.runFlags(cmd)
 }
 
 func (a *app) mcpCmd() *cobra.Command {

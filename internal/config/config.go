@@ -318,22 +318,3 @@ const template = `{
   ]
 }
 `
-
-// Init writes a starter file for the operator to edit. It never overwrites.
-func Init(path string) error {
-	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
-		return ErrWrite
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return ErrExists
-	}
-	if err != nil {
-		return ErrWrite
-	}
-	_, err = f.WriteString(template)
-	if cerr := f.Close(); err != nil || cerr != nil {
-		return ErrWrite
-	}
-	return nil
-}

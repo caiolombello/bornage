@@ -27,6 +27,9 @@ var Accounts = map[string]Account{
 	"demo":    {"222222222222", "us-west-2"},
 	"expired": {"333333333333", "us-east-1"},
 	"denied":  {"444444444444", "us-east-1"},
+	// These two are in no config of the fixtures.
+	"no-region": {"555555555555", ""},
+	"person":    {"666666666666", "us-east-1"}, // an IAM user
 }
 
 var Connections = map[string]string{"lab_east": "lab", "demo_west": "demo"}
