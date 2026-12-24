@@ -154,9 +154,7 @@ type ruling struct {
 
 func verify(sc report.Scope, ops []*catalog.Op, rows [][]report.Record, sources []report.Source, subjects []string) report.Result {
 	v := &verifier{g: newGraph(ops, rows, sources), account: sc.Account}
-	exclusions := v.g.rows["vpc_access_exclusion"]
-	nameless := slices.ContainsFunc(exclusions, func(r report.Record) bool { return r.Get("resource_arn") == nil })
-	v.block = newBlockade(sc.Account, v.g.rows["vpc_access_block"], exclusions, v.g.complete("vpc_access_block") && v.g.complete("vpc_access_exclusion") && !nameless)
+	v.block = newBlockade(sc.Account, v.g.rows["vpc_access_block"], v.g.rows["vpc_access_exclusion"], v.g.complete("vpc_access_block") && v.g.complete("vpc_access_exclusion"))
 	res := report.Result{Scope: &sc, Note: verifyNote}
 	for _, id := range subjects {
 		if strings.HasPrefix(id, "vpc-") {
@@ -270,7 +268,8 @@ func (v *verifier) table(subnet report.Record) (report.Record, string) {
 			}
 		}
 	}
-	if len(found) != 1 || found[0] == nil || found[0].Get("vpc_id") != subnet.Get("vpc_id") {
+	// Two VPCs that are not known are not the same VPC.
+	if len(found) != 1 || found[0] == nil || subnet.Get("vpc_id") == nil || found[0].Get("vpc_id") != subnet.Get("vpc_id") {
 		return nil, ""
 	}
 	if association == "main" {
