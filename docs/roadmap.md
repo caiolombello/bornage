@@ -36,7 +36,7 @@ Each step is useful alone and can ship alone. The order can change when somebody
 8. **Terraform and OpenTofu plans.** Lay the changes of `terraform show -json` over a snapshot and verify the result.
    *Done when* a value that is only known after apply makes a verdict that needs it `inconclusive`, and the prediction for a sandbox equals the snapshot taken after apply.
 
-Steps 4 to 6 add operations to the policy, and step 6 needs reads in the account that owns the transit gateway. [Blood was tried as an engine](adr/0013-blood.md) and is not used.
+Steps 4 to 6 add operations to the policy, and step 6 needs reads in the account that owns the transit gateway.
 
 ## Before v1.0
 

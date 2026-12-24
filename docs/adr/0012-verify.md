@@ -1,6 +1,6 @@
 # 0012 `verify` checks a statement that you name, in a model that it names
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-24
 
 ## Context
@@ -72,6 +72,8 @@ A route to a firewall endpoint or to a network interface is `inconclusive`, beca
 **One target.** The invariant lives inside a VPC, and one exit code for several accounts would hide which one failed.
 
 **Permissions.** No new operation. `bornage policy --verify` prints the six it needs.
+
+The maintainer confirmed four of these on 2026-12-24: snapshots as the cache, pass or fail by exit code, one target per run, and no evaluation of IAM policies beyond full access.
 
 ## Is this a compliance rule?
 
