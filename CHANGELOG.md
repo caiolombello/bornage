@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 2026-12-24
 
 - `bornage verify no-internet-gateway-path ID...` checks that the internet has [no way into a subnet or VPC](docs/adr/0012-verify.md) through an internet gateway. The answer is `violated` with the path, `satisfied`, or `inconclusive` with the reason, and the reads behind it. The exit code is 0 only when all are satisfied
 - `--snapshot` judges a saved state without calling AWS, to check a change before and after
