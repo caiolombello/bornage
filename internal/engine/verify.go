@@ -27,7 +27,8 @@ const (
 const verifyNote = "Satisfied means: in this model no route leads from the subnet to an internet gateway of its VPC that lets the internet in. Not modelled: load balancers and other proxies, transit gateways, peering, VPN, CloudFront VPC origins, carrier and local gateways, one-way packets, security groups and network ACLs."
 
 var (
-	ErrVerify = errors.New("verify takes one target or one snapshot, and the IDs of subnets or VPCs, each once")
+	ErrInvariant = errors.New("unknown invariant")
+	ErrVerify    = errors.New("verify takes one target or one snapshot, and the IDs of subnets or VPCs, each once")
 
 	verifyReads = []verifyRead{
 		{"ec2 describe-subnets", []string{"subnet_id", "vpc_id", "owner_id"}},
@@ -240,7 +241,7 @@ func (v *verifier) subnet(id string) ruling {
 		return ruling{status: inconclusive, because: []string{"subnets_incomplete"}}
 	}
 	// The owner of a shared subnet has its routes and its settings.
-	if owner, _ := row.Get("owner_id").(string); owner == "" || owner != v.account {
+	if row.Get("owner_id") != v.account {
 		return ruling{status: inconclusive, because: []string{"owned_by_another_account"}}
 	}
 	table, association := v.table(row)

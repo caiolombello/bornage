@@ -91,6 +91,7 @@ func TestVerifyVerdicts(t *testing.T) {
 		"tables denied":                 {estate{tables: "!access_denied"}, inconclusive, "route_table_not_visible"},
 		"no tables":                     {estate{tables: ""}, inconclusive, "route_table_not_visible"},
 		"no main table":                 {estate{tables: table("rtb-00000001", false, `"internet_gateway_ids":[]`)}, inconclusive, "route_table_not_visible"},
+		"in two tables":                 {estate{tables: table("rtb-00000001", false, none) + "," + table("rtb-00000002", false, `"subnet_ids":["subnet-00000001"],"internet_gateway_ids":["igw-00000001"]`)}, inconclusive, "route_table_not_visible"},
 		"two main tables":               {estate{tables: closed + "," + open}, inconclusive, "route_table_not_visible"},
 		"main of a list cut short":      {estate{tables: "+" + closed}, inconclusive, "route_table_not_visible"},
 		"own table of a list cut short": {estate{tables: "+" + table("rtb-00000001", false, none)}, satisfied, "no_gateway_route"},

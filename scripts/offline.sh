@@ -39,6 +39,7 @@ show query -t lab-east "select volume_id, size from aws_ebs_volume where state =
 show trace -t lab-east sg-26709591c03e9cd19
 show unused -t lab-east
 show exposed -t lab-east
+show verify no-internet-gateway-path subnet-ad29ae06b7f5bdace -t lab-east
 show expiring -t lab-east
 show kube -c platform pods --count-by images
 show trace -c platform deployment/shop/web

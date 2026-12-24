@@ -20,6 +20,13 @@ import (
 
 // invoke also enforces the output contract shared by every command: nothing
 // sensitive anywhere, errors only on stderr, and no output on a usage error.
+// What the verify tests ask about, in the fixture target lab-east.
+const (
+	rule    = "no-internet-gateway-path"
+	public  = "subnet-019e219cfbe4e14bc" // public-a
+	private = "subnet-ad29ae06b7f5bdace" // app-a
+)
+
 func invoke(t *testing.T, run engine.Runner, want int, args ...string) string {
 	t.Helper()
 	var out, errs bytes.Buffer
@@ -140,6 +147,9 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		{0, []string{"trace", "-t", "lab-east", "orders"}}, {1, []string{"trace", "-t", "denied", "orders"}},
 		{0, []string{"trace", "-t", "lab-east", "vpc-2eaab44b18419b310", "--depth", "2"}}, {0, []string{"trace", "-t", "lab-east", "orders", "--type", "subnet"}},
 		{0, []string{"unused", "-g", "sandbox"}}, {1, []string{"unused", "-t", "denied"}}, {1, []string{"unused", "-t", "expired", "-t", "lab-east", "volume"}},
+		{0, []string{"verify", rule, private, "-t", "lab-east"}}, {1, []string{"verify", rule, private, public, "vpc-2eaab44b18419b310", "-t", "lab-east"}},
+		{0, []string{"verify", rule, private, "--snapshot", "BEFORE"}}, {1, []string{"verify", rule, public, "--snapshot", "BEFORE"}},
+		{1, []string{"verify", rule, private, "--snapshot", "DENIED"}}, {1, []string{"verify", rule, private, "-t", "denied"}}, {1, []string{"verify", rule, private, "-t", "wrong-role"}},
 		{0, []string{"exposed", "-g", "sandbox"}}, {1, []string{"exposed", "-t", "denied"}}, {0, []string{"exposed", "-t", "lab-east", "bucket", "security_group"}},
 		{0, []string{"ops", "kube"}}, {0, []string{"ops", "kube", "pods"}}, {0, []string{"doctor", "--live", "-c", "platform", "-t", "lab-east"}}, {1, []string{"doctor", "--live", "-c", "wrong-uid"}},
 		{0, []string{"kube", "-c", "platform", "-c", "plain", "pods", "--fields", "*"}}, {0, []string{"kube", "-c", "platform", "pods", "--count-by", "images"}}, {1, []string{"kube", "-c", "forbidden", "pods"}},
@@ -154,7 +164,7 @@ func TestReportsMatchTheirSchema(t *testing.T) {
 		for i, arg := range tc.args {
 			if target := map[string]string{"BEFORE": "lab-east", "DENIED": "denied"}[arg]; target != "" {
 				tc.args[i] = filepath.Join(t.TempDir(), "snapshot.json")
-				invoke(t, engine.Execute, tc.exit, "snapshot", "-t", target, tc.args[i])
+				invoke(t, engine.Execute, map[string]int{"denied": 1}[target], "snapshot", "-t", target, tc.args[i])
 			}
 		}
 		for _, format := range []string{"compact", "json", "jsonl"} {
@@ -220,6 +230,51 @@ func TestSnapshotAndDiff(t *testing.T) {
 	}
 }
 
+func TestVerify(t *testing.T) {
+	dir := filepath.Dir(fixturetest.Install(t))
+	before, after := filepath.Join(dir, "before.json"), filepath.Join(dir, "after.json")
+	invoke(t, engine.Execute, 0, "snapshot", "-t", "lab-east", before)
+	args := []string{"verify", rule, private, "--snapshot"}
+	// A file is enough: nothing runs, and the report says that the answer is not from now.
+	if out := invoke(t, nil, 0, append(args, before)...); !strings.Contains(out, `"status":"satisfied"`) || !strings.Contains(out, `"freshness":"local"`) {
+		t.Fatal(out)
+	}
+	// The change check: the same question, before and after. Someone puts the subnet in the public table.
+	data, err := os.ReadFile(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := strings.ReplaceAll(string(data), `,"`+private+`"]`, `]`)
+	moved = strings.ReplaceAll(moved, `["`+public+`"]`, `["`+public+`","`+private+`"]`)
+	if err := os.WriteFile(after, []byte(moved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := invoke(t, nil, 1, append(args, after)...)
+	if !strings.Contains(out, `"status":"violated"`) || !strings.Contains(out, `"path":["internet","igw-`) {
+		t.Fatal(out)
+	}
+	// A pipe keeps the file off the disk.
+	var piped, errs bytes.Buffer
+	if code := run(t.Context(), append(args, "-"), &app{in: bytes.NewReader(data), out: &piped}, &errs); code != 0 {
+		t.Fatal(code, errs.String())
+	}
+	// What the snapshot does not hold is not a pass.
+	short := filepath.Join(dir, "short.json")
+	invoke(t, engine.Execute, 0, "snapshot", "-t", "lab-east", "--operation", "ec2 describe-subnets", short)
+	if out := invoke(t, nil, 1, append(args, short)...); !strings.Contains(out, `"status":"inconclusive"`) || !strings.Contains(out, `"not_in_snapshot"`) {
+		t.Fatal(out)
+	}
+	for _, bad := range [][]string{
+		{"verify"}, {"verify", rule}, {"verify", rule, private}, {"verify", rule, "-t", "lab-east"},
+		{"verify", "DO_NOT_PRINT", private, "-t", "lab-east"}, {"verify", rule, "DO_NOT_PRINT", "-t", "lab-east"},
+		{"verify", rule, private, private, "-t", "lab-east"}, {"verify", rule, private, "-g", "sandbox"},
+		{"verify", rule, private, "-t", "lab-east", "--snapshot", before}, {"verify", rule, private, "--snapshot", filepath.Join(dir, "DO_NOT_PRINT")},
+		{"policy", "--verify", "--kubernetes"},
+	} {
+		invoke(t, nil, 2, bad...)
+	}
+}
+
 func TestLocalCommands(t *testing.T) {
 	path := fixturetest.Install(t)
 	for want, args := range map[string][]string{
@@ -237,6 +292,8 @@ func TestLocalCommands(t *testing.T) {
 		"ecr:DescribeRepositories":                   {"policy", "--vulnerable"},
 		`"vulnerabilityreports"`:                     {"policy", "--kubernetes"},
 		"vulnerabilityreports":                       {"__complete", "kube", ""},
+		"ec2:DescribeVpcBlockPublicAccessOptions":    {"policy", "--verify"},
+		"no-internet-gateway-path":                   {"__complete", "verify", ""},
 		"iam:GetAccountAuthorizationDetails":         {"policy", "--exposed", "--optional"},
 		"compute-optimizer:GetIdleRecommendations":   {"policy", "--trace", "--optional"},
 		`"compute-optimizer:GetIdleRecommendations"`: {"policy", "--optional", "-t", "lab-east"},

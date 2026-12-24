@@ -50,7 +50,7 @@ var (
 var printable = []error{
 	config.ErrMissing, config.ErrWritable, config.ErrInvalid, config.ErrScope, config.ErrClusters, config.ErrExists, config.ErrWrite, config.ErrProfiles, config.ErrNames, config.ErrRegion,
 	engine.ErrLimits, engine.ErrOperation, engine.ErrFields, engine.ErrFilter, engine.ErrOrder, engine.ErrType, engine.ErrSQL, engine.ErrTable, engine.ErrTrace, engine.ErrAudit,
-	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrWithin, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, errSaved, errNoSave, errNoSnapshot,
+	engine.ErrSnapshot, engine.ErrSnapshotTarget, engine.ErrSnapshotScope, engine.ErrWithin, engine.ErrFindings, engine.ErrFindingsTarget, engine.ErrFindingsScope, engine.ErrFindingsTypes, engine.ErrVerify, engine.ErrInvariant, errSaved, errNoSave, errNoSnapshot,
 	report.ErrOptions, report.ErrBudget, mcpserver.ErrServe, errOutput,
 }
 
@@ -271,7 +271,7 @@ Region it covers, how much was read and what was left out.`,
 	f.IntVar(&a.output.Bytes, "bytes", 65536, "size of the whole report in bytes, up to 4194304")
 	_ = root.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"table", "compact", "json", "jsonl"}, cobra.ShellCompDirectiveNoFileComp))
 
-	root.AddCommand(a.awsCmd(), a.queryCmd(), a.kubeCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.vulnerableCmd(), a.outdatedCmd(), a.snapshotCmd(), a.diffCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
+	root.AddCommand(a.awsCmd(), a.queryCmd(), a.kubeCmd(), a.traceCmd(), a.unusedCmd(), a.exposedCmd(), a.expiringCmd(), a.vulnerableCmd(), a.outdatedCmd(), a.snapshotCmd(), a.diffCmd(), a.verifyCmd(), a.opsCmd(), a.targetCmd(), a.doctorCmd(), a.policyCmd(), a.configCmd(), a.mcpCmd(),
 		&cobra.Command{Use: "schema", Short: "Print the JSON Schema of the report envelope", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return a.write(schema.Report) }},
 		&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
@@ -865,6 +865,78 @@ Differences do not change the exit code, look at "matched".`,
 	})
 }
 
+func (a *app) verifyCmd() *cobra.Command {
+	var file string
+	cmd := a.scopeFlags(&cobra.Command{
+		Use:   "verify INVARIANT ID...",
+		Short: "Check a statement about the network, with evidence",
+		Long: `Check a statement about the network, with evidence.
+
+  no-internet-gateway-path
+      The internet has no way into the subnet through an internet gateway of
+      its VPC, whatever addresses and security groups are there. For a VPC it
+      must hold for every subnet.
+
+You name the subnets or VPCs, by ID. Each one gets a status:
+
+  violated      every hop of the way in was observed, "path" lists them
+  satisfied     every fact that the answer rests on was observed
+  inconclusive  something was not seen or is outside the model, "because"
+                names it
+
+"evidence" lists the reads behind the answer, to repeat with "bornage aws".
+
+Satisfied is about this statement in this model. It does not mean private: a
+load balancer, a peering, a transit gateway or a VPN can still lead there. A
+route to a firewall endpoint or to an appliance is inconclusive.
+
+It reads one target live, or with --snapshot a file that "bornage snapshot"
+wrote, without contacting anything. To check a change, run it on a snapshot
+from before and one from after. "-" reads the snapshot from standard input.
+
+The exit code is 0 only when every status is satisfied and no read failed.`,
+		Example: `  bornage verify no-internet-gateway-path vpc-0123456789abcdef0 -t lab-east
+  bornage verify no-internet-gateway-path subnet-0123456789abcdef0 --snapshot after.json`,
+		ValidArgs: []string{engine.NoInternetGatewayPath},
+		Args:      cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[0] != engine.NoInternetGatewayPath {
+				return &engine.NameError{Err: engine.ErrInvariant, Label: "Invariants", Names: []string{engine.NoInternetGatewayPath}}
+			}
+			if live := len(a.targets)+len(a.groups) > 0; live == (file != "") {
+				return errUsage
+			}
+			var rep report.Report
+			if file != "" {
+				if err := a.check(); err != nil {
+					return err
+				}
+				snap, err := load(a, file, engine.ReadSnapshot)
+				if err != nil {
+					return err
+				}
+				if rep, err = engine.VerifySnapshot(snap, args[1:]); err != nil {
+					return err
+				}
+			} else {
+				e, targets, err := a.scoped()
+				if err != nil {
+					return err
+				}
+				if rep, err = e.Verify(cmd.Context(), targets, args[1:]); err != nil {
+					return err
+				}
+			}
+			proven := engine.Satisfied(rep)
+			err := a.emit(rep, nil)
+			a.failed = a.failed || !proven
+			return err
+		},
+	})
+	cmd.Flags().StringVar(&file, "snapshot", "", "judge this snapshot file instead of a live target")
+	return cmd
+}
+
 func load[T any](a *app, path string, read func(io.Reader) (*T, error)) (*T, error) {
 	if path == "-" {
 		return read(a.in)
@@ -958,12 +1030,12 @@ kubectl for the selected clusters and confirms their uid.`,
 
 func (a *app) policyCmd() *cobra.Command {
 	var operations []string
-	trace, exposed, expiring, vulnerable, outdated, optional, kubernetes := false, false, false, false, false, false, false
+	var trace, exposed, expiring, vulnerable, outdated, verify, optional, kubernetes bool
 	cmd := &cobra.Command{
 		Use: "policy", Short: "Print the least-privilege IAM policy or Kubernetes ClusterRole",
 		Long: `Print the least-privilege IAM policy for the whole catalog, for some
-operations, for trace and unused, for exposed, for expiring, for outdated, or for
-vulnerable. With targets selected it is limited to their Regions.
+operations, for trace and unused, for exposed, for expiring, for outdated, for
+verify, or for vulnerable. With targets selected it is limited to their Regions.
 Two reads are left out unless --optional or --operation names them, because
 everything else works without them: what IAM roles allow, for trace and exposed,
 and what AWS Compute Optimizer calls idle, for unused. What ECR and Amazon
@@ -980,7 +1052,7 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if kubernetes {
-				if trace || exposed || expiring || vulnerable || outdated || optional || len(operations)+len(a.targets)+len(a.groups) > 0 {
+				if trace || exposed || expiring || vulnerable || outdated || verify || optional || len(operations)+len(a.targets)+len(a.groups) > 0 {
 					return errUsage
 				}
 				data, err := catalog.ClusterRole()
@@ -1008,6 +1080,9 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 			}
 			if outdated {
 				ops = append(ops, engine.OutdatedOperations()...)
+			}
+			if verify {
+				ops = append(ops, engine.VerifyOperations()...)
 			}
 			if vulnerable { // all of it is optional, so asking for it is enough
 				named = append(named, engine.VulnerableOperations()...)
@@ -1046,6 +1121,7 @@ kube" names and nothing else. It does not include Secrets or ConfigMaps.`,
 	f.BoolVar(&exposed, "exposed", false, "allow what exposed reads")
 	f.BoolVar(&expiring, "expiring", false, "allow what expiring reads")
 	f.BoolVar(&outdated, "outdated", false, "allow what outdated reads")
+	f.BoolVar(&verify, "verify", false, "allow what verify reads")
 	f.BoolVar(&vulnerable, "vulnerable", false, "allow what vulnerable reads from ECR and Amazon Inspector")
 	f.BoolVar(&kubernetes, "kubernetes", false, "print the ClusterRole for the reader of a cluster")
 	f.BoolVar(&optional, "optional", false, "also allow the optional reads among those")
