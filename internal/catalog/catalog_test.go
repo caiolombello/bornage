@@ -354,3 +354,30 @@ func TestManagedBy(t *testing.T) {
 		}
 	}
 }
+
+// verify and trace rest on this: a way to an internet gateway is seen whatever
+// the destination of the route is.
+func TestRouteToInternetGatewayForAnyDestination(t *testing.T) {
+	op := Find("ec2 describe-route-tables")
+	if op == nil {
+		t.Fatal("no route tables")
+	}
+	path := ""
+	for _, f := range op.Fields {
+		if f.Name == "internet_gateway_ids" {
+			path = f.Path
+		}
+	}
+	for _, destination := range []string{
+		`"DestinationCidrBlock":"0.0.0.0/0"`, `"DestinationCidrBlock":"203.0.113.0/24"`,
+		`"DestinationIpv6CidrBlock":"::/0"`, `"DestinationPrefixListId":"pl-00000001"`,
+	} {
+		var table any
+		if err := json.Unmarshal([]byte(`{"Routes":[{"DestinationCidrBlock":"10.0.0.0/16","GatewayId":"local"},{`+destination+`,"GatewayId":"igw-00000001"}]}`), &table); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := jmespath.Search(path, table); err != nil || fmt.Sprint(got) != "[igw-00000001]" {
+			t.Errorf("%s: %v %v", destination, got, err)
+		}
+	}
+}

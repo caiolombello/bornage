@@ -79,7 +79,8 @@ A route to a firewall endpoint or to a network interface is `inconclusive`, beca
 
 ## How it is tested
 
-- A table of cases with the expected verdict and reason for each: attached and detached gateways, main and explicit tables, IPv6, each mode of the block and its exclusions, shared subnets, endpoints, and each read missing, failed or cut.
+- A table of cases with the expected verdict and reason for each: attached and detached gateways, main and explicit tables, each mode of the block and its exclusions, shared subnets, endpoints, and each read missing, failed or cut.
+- The projection of a route table, for a route over IPv4, over IPv6, to a narrow range and to a prefix list.
 - 2,000 random networks, each built from the answer it must give. Then some of the facts are taken away, in five ways. A verdict may become `inconclusive`, but never turn into the opposite.
 - The command on snapshots from before and after a route changed, on one without the needed reads, and with a limit that cuts the output.
 - The synthetic account in `scripts/offline.sh`.

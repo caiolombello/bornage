@@ -11,13 +11,13 @@ Its authors call it an early pre-alpha and say not to use its TLS and cryptograp
 
 ## The experiment
 
-Version 0.0.22, the release archive for Linux on x86-64 with its checksum verified, commit `142b7c5`. It ran in a container without network, on synthetic snapshots only. Nothing of it is in this repository. The source is in the pull request that added this document.
+Version 0.0.22, the release archive for Linux on x86-64 with its checksum verified, commit `142b7c5`. It was compiled in a container without network and read synthetic snapshots only. Nothing of it is in this repository. The source is in the pull request that added this document.
 
 The logic of `no-internet-gateway-path` was written twice as a small program that reads JSON and writes verdicts: 155 lines of Go with the standard library, 180 lines of Blood. Both were compared with the real `bornage verify --snapshot`.
 
 **Correctness.** 30 random networks of 300 subnets each, 9,000 verdicts: 778 violated, 3,288 inconclusive, 4,934 satisfied. Status, reasons and path were the same in all three.
 
-**Speed and memory.** Medians on a Ryzen 7 5825U, 12 to 60 runs each, in turns. Memory is the median peak of five runs.
+**Speed and memory.** Medians on a Ryzen 7 5825U, 12 to 60 runs each, in turns, on the machine itself. Memory is the median peak of five runs, in the container.
 
 | Subnets | | Go program | Blood program |
 | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ What this does not show: one kernel, one machine, no profile of where Go spends 
 | Toolchain | Go | 241 MB unpacked, plus Clang 16 or later |
 | macOS on Intel, which bornage ships | Yes | Cross-compiling only, not tested in its CI, macOS 15 or later |
 | macOS on Apple silicon | Yes | macOS 15 or later |
-| Linux | Static binary, any distribution | By default glibc 2.27 or later and an x86-64-v3 processor. Its documentation lists static musl builds and older processors, which were not tried |
+| Linux | Static binary, any distribution | By default an x86-64-v3 processor and the glibc of the machine that builds. The program of the experiment, built on Fedora 45, needs 2.34. The compiler itself needs 2.27. The documentation lists static musl builds and older processors, which were not tried |
 | One machine builds all four | Yes | Not tried |
 | Program size in the experiment | 2.1 MB | 286 KB |
 | Compatibility | Go 1 promise | Four releases in three days, each with a list of what breaks |
