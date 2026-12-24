@@ -368,11 +368,13 @@ func Doctor(ctx context.Context, e *Engine, cfgErr error, targets []config.Targe
 	check := func(name string, ok, required bool) {
 		local.Records = append(local.Records, report.Record{{Name: "check", Value: name}, {Name: "ok", Value: ok}, {Name: "required", Value: required}})
 		if !ok && required && local.Error == nil {
-			code := "missing_tool"
 			if name == "config" {
-				code = "config_invalid"
+				// The code stays the same for every cause, the hint tells them apart.
+				local.Error = problem("config_invalid")
+				local.Error.Hint = cfgErr.Error()
+				return
 			}
-			local.Error = problem(code)
+			local.Error = problem("missing_tool")
 		}
 	}
 	check("config", cfgErr == nil, true)

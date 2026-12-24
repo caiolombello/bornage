@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** without a config, `bornage doctor` pointed at `bornage target list`, which fails too. It now points at `bornage config init`
+- When the config is invalid, every command says what is wrong and where, such as `targets[0].account must be 12 digits, in quotes`, and never repeats a value from the file. When others can write to it, the message names the file
+
 ## 0.10.0 2026-12-23
 
 - **Fixed:** `vulnerable` called an image `none_known` when Amazon Inspector listed nothing for it. Inspector answers the same when it recognized nothing in the image, and for some minutes after a push. Such an image is now `not_verified` with `unconfirmed` as the reason. This affects 0.9.0, for images in Amazon ECR
