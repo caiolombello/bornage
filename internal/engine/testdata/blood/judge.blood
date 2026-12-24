@@ -1,0 +1,330 @@
+/// A second opinion on `bornage verify no-internet-gateway-path`, for tests only.
+///
+/// It is written from the rules in docs/adr/0012-verify.md and not from verify.go, and shares no
+/// code with it: no graph, no index, every question answered by looking through the rows again.
+/// Where the two disagree, one of them is wrong or the rules do not say.
+///
+/// Each line of the input file is {"snapshot": {...}, "subjects": ["subnet-...", "vpc-..."]},
+/// with a snapshot as `bornage snapshot` writes it. Each line of the output is one verdict.
+namespace judge
+
+/// The answer to one read. Rows of a read that failed, or that lacks a field, do not count.
+pub struct Read {
+    rows: Vec<std.json.Value>,
+    complete: bool,
+}
+
+pub struct World {
+    account: str,
+    subnets: Read,
+    tables: Read,
+    gateways: Read,
+    endpoints: Read,
+    block: Read,
+    exclusions: Read,
+}
+
+pub struct Verdict {
+    status: str,
+    because: Vec<str>,
+    path: Vec<str>,
+    association: str,
+}
+
+/// What the block on a VPC does to an internet gateway for one subnet.
+@derive(Copy)
+pub enum Gate {
+    Open,
+    Closed,
+    Unknown,
+}
+
+/// A text value, or nothing when it is null.
+priv fn text(row: std.json.Value, field: str) -> Option<str> {
+    let .Some(v) = row.get_view(field) else { return .None }
+    return v.as_str()
+}
+
+priv fn flag(row: std.json.Value, field: str) -> Option<bool> {
+    let .Some(v) = row.get_view(field) else { return .None }
+    return v.as_bool()
+}
+
+priv fn texts(row: std.json.Value, field: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = row.get_view(field) else { return out }
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(item) {
+            if item.as_str() is .Some(s) {
+                out.push(s)
+            }
+        }
+    }
+    return out
+}
+
+priv fn is_text(row: std.json.Value, field: str, want: str) -> bool {
+    return (text(row, field) ?? "") == want
+}
+
+pub fn read(snapshot: std.json.Value, operation: str, needs: Vec<str>) -> Read {
+    let none = Read { rows: [], complete: false }
+    let .Some(all) = snapshot.get_view("operations") else { return none }
+    for i in 0..all.len() {
+        let .Some(part) = all.at_view(i) else { continue }
+        if !is_text(part, "operation", operation) {
+            continue
+        }
+        if !is_text(part, "error", "") {
+            return none
+        }
+        let .Some(records) = part.get_view("records") else { return none }
+        let rows: Vec<std.json.Value> = []
+        for j in 0..records.len() {
+            let .Some(row) = records.at_view(j) else { return none }
+            for field in needs {
+                if row.get_view(field).is_none() {
+                    return none
+                }
+            }
+            rows.push(row.to_owned())
+        }
+        return Read { rows: move rows, complete: !(flag(part, "truncated") ?? false) }
+    }
+    return none
+}
+
+pub fn world(snapshot: std.json.Value) -> World {
+    let account = ""
+    if snapshot.get_view("scope") is .Some(scope) {
+        account = text(scope, "account") ?? ""
+    }
+    return World {
+        account: account,
+        subnets: read(snapshot, "ec2 describe-subnets", ["subnet_id", "vpc_id", "owner_id"]),
+        tables: read(snapshot, "ec2 describe-route-tables", ["route_table_id", "vpc_id", "main", "subnet_ids", "default_route_target", "internet_gateway_ids", "vpc_endpoint_ids", "network_interface_ids"]),
+        gateways: read(snapshot, "ec2 describe-internet-gateways", ["internet_gateway_id", "vpc_ids"]),
+        endpoints: read(snapshot, "ec2 describe-vpc-endpoints", ["vpc_endpoint_id", "vpc_endpoint_type"]),
+        block: read(snapshot, "ec2 describe-vpc-block-public-access-options", ["internet_gateway_block_mode", "state"]),
+        exclusions: read(snapshot, "ec2 describe-vpc-block-public-access-exclusions", ["resource_arn", "internet_gateway_exclusion_mode", "state"]),
+    }
+}
+
+/// The row of a read with this ID.
+priv fn find(r: Read, field: str, id: str) -> Option<u64> {
+    for i in 0..r.rows.len() {
+        if is_text(r.rows[i], field, id) {
+            return .Some(i)
+        }
+    }
+    return .None
+}
+
+priv fn verdict(status: str, move why: Vec<str>, association: str) -> Verdict {
+    why.sort()
+    let because: Vec<str> = []
+    for w in why {
+        if because.is_empty() || because[because.len() - 1] != w {
+            because.push(w.clone())
+        }
+    }
+    return Verdict { status: status.clone(), because: move because, path: [], association: association.clone() }
+}
+
+/// The table that a subnet names, or the main table of its VPC when all tables were seen and none
+/// names the subnet. Anything contradictory or unknown on the way is no table.
+pub fn table_of(w: World, id: str, vpc: str) -> Option<(u64, str)> {
+    let named: Vec<u64> = []
+    for i in 0..w.tables.rows.len() {
+        if texts(w.tables.rows[i], "subnet_ids").contains(id) {
+            named.push(i)
+        }
+    }
+    if named.len() == 1 && is_text(w.tables.rows[named[0]], "vpc_id", vpc) {
+        return .Some((named[0], "explicit"))
+    }
+    if !named.is_empty() || !w.tables.complete {
+        return .None
+    }
+    let mains: Vec<u64> = []
+    for i in 0..w.tables.rows.len() {
+        let .Some(owner) = text(w.tables.rows[i], "vpc_id") else { return .None }
+        if owner != vpc {
+            continue
+        }
+        let .Some(main) = flag(w.tables.rows[i], "main") else { return .None }
+        if main {
+            mains.push(i)
+        }
+    }
+    if mains.len() != 1 {
+        return .None
+    }
+    return .Some((mains[0], "main"))
+}
+
+/// The mode of the block, when it is known and settled.
+pub fn block_mode(w: World) -> Option<str> {
+    if !w.block.complete || !w.exclusions.complete || w.block.rows.len() != 1 {
+        return .None
+    }
+    for e in w.exclusions.rows {
+        if text(e, "resource_arn").is_none() {
+            return .None
+        }
+    }
+    let state = text(w.block.rows[0], "state") ?? ""
+    if state != "default-state" && state != "update-complete" {
+        return .None
+    }
+    let mode = text(w.block.rows[0], "internet_gateway_block_mode") ?? ""
+    if mode != "off" && mode != "block-ingress" && mode != "block-bidirectional" {
+        return .None
+    }
+    return .Some(mode)
+}
+
+/// An exclusion of the subnet or of its VPC opens the block. One that is still changing might.
+pub fn gate(w: World, mode: str, id: str, vpc: str) -> Gate {
+    if mode == "off" {
+        return .Open
+    }
+    let out: Gate = .Closed
+    for e in w.exclusions.rows {
+        let arn = text(e, "resource_arn") ?? ""
+        if !std.text.ends_with(arn, "/$id") && !std.text.ends_with(arn, "/$vpc") {
+            continue
+        }
+        let state = text(e, "state") ?? ""
+        let allows = text(e, "internet_gateway_exclusion_mode") ?? ""
+        if state == "create-failed" || state == "delete-complete" || state == "disable-complete" {
+            continue
+        }
+        if (state == "create-complete" || state == "update-complete") && allows == "allow-bidirectional" {
+            return .Open
+        }
+        if (state == "create-complete" || state == "update-complete") && allows == "allow-egress" {
+            continue
+        }
+        out = .Unknown
+    }
+    return out
+}
+
+pub fn judge_subnet(w: World, id: str) -> Verdict {
+    let .Some(at) = find(w.subnets, "subnet_id", id) else {
+        return verdict("inconclusive", [if w.subnets.complete { "not_found" } else { "subnets_incomplete" }], "")
+    }
+    if !is_text(w.subnets.rows[at], "owner_id", w.account) {
+        return verdict("inconclusive", ["owned_by_another_account"], "")
+    }
+    let .Some(vpc) = text(w.subnets.rows[at], "vpc_id") else {
+        return verdict("inconclusive", ["route_table_not_visible"], "")
+    }
+    let .Some((t, association)) = table_of(w, id, vpc) else {
+        return verdict("inconclusive", ["route_table_not_visible"], "")
+    }
+    let doubt: Vec<str> = []
+    let closed: Vec<str> = []
+    for g in texts(w.tables.rows[t], "internet_gateway_ids") {
+        let .Some(i) = find(w.gateways, "internet_gateway_id", g) else {
+            doubt.push("gateway_not_visible:$g")
+            continue
+        }
+        if !texts(w.gateways.rows[i], "vpc_ids").contains(vpc) {
+            closed.push("gateway_not_attached:$g")
+            continue
+        }
+        let .Some(mode) = block_mode(w) else {
+            doubt.push("vpc_block_not_known")
+            continue
+        }
+        match gate(w, mode, id, vpc) {
+            .Unknown => doubt.push("vpc_block_not_known"),
+            .Closed => closed.push("vpc_block:$mode"),
+            .Open => {
+                let out = verdict("violated", ["route_to_internet_gateway"], association)
+                out.path = ["internet", g.clone(), text(w.tables.rows[t], "route_table_id") ?? "", id.clone()]
+                return out
+            }
+        }
+    }
+    for e in texts(w.tables.rows[t], "vpc_endpoint_ids") {
+        let kind = ""
+        if find(w.endpoints, "vpc_endpoint_id", e) is .Some(i) {
+            kind = text(w.endpoints.rows[i], "vpc_endpoint_type") ?? ""
+        }
+        if kind == "" {
+            doubt.push("endpoint_not_visible:$e")
+        } else if kind != "Gateway" {
+            doubt.push("route_to_endpoint:$e")
+        }
+    }
+    for f in texts(w.tables.rows[t], "network_interface_ids") {
+        doubt.push("route_to_interface:$f")
+    }
+    if !doubt.is_empty() {
+        return verdict("inconclusive", move doubt, association)
+    }
+    if !closed.is_empty() {
+        return verdict("satisfied", move closed, association)
+    }
+    return verdict("satisfied", ["no_gateway_route"], association)
+}
+
+/// A VPC is as good as its worst subnet, and never good when a subnet may be missing.
+pub fn judge_vpc(w: World, id: str) -> Verdict {
+    let count: u64 = 0
+    let all = w.subnets.complete
+    let why: Vec<str> = []
+    for row in w.subnets.rows {
+        let .Some(vpc) = text(row, "vpc_id") else {
+            all = false
+            continue
+        }
+        if vpc != id {
+            continue
+        }
+        count += 1
+        let v = judge_subnet(w, text(row, "subnet_id") ?? "")
+        if v.status == "violated" {
+            return v
+        }
+        if v.status == "inconclusive" {
+            for reason in v.because {
+                why.push(reason.clone())
+            }
+        }
+    }
+    if !all {
+        why.push("subnets_incomplete")
+    } else if count == 0 {
+        why.push("no_subnets_observed")
+    }
+    if !why.is_empty() {
+        return verdict("inconclusive", move why, "")
+    }
+    return verdict("satisfied", ["every_subnet_satisfied"], "")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            return 2
+        }
+        let input = std.sys.Fs.read_text(args[0]) catch { _ => return 2 }
+        let out = std.bytes.Bytes.new()
+        for line in std.text.lines(input) {
+            let task = std.json.decode<std.json.Value>(line) catch { _ => return 2 }
+            let .Some(snapshot) = task.get_view("snapshot") else { return 2 }
+            let w = world(snapshot)
+            for id in texts(task, "subjects") {
+                let v = if std.text.starts_with(id, "vpc-") { judge_vpc(w, id) } else { judge_subnet(w, id) }
+                out.push_str("$id ${v.status} because=${std.text.join(v.because, ",")} path=${std.text.join(v.path, ",")} association=${v.association}\n")
+            }
+        }
+        std.sys.Stdio.write_out(out.view_of()) catch { _ => return 2 }
+        return 0
+    }
+}

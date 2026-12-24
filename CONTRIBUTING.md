@@ -14,6 +14,8 @@ Tests run against synthetic data. Never commit real account IDs, names or output
 
 `scripts/kube_check.py` compares every kind with a real Kubernetes API server, field by field. It needs kubectl and [kind](https://kind.sigs.k8s.io), creates its own cluster with its own kubeconfig and deletes it. It does not touch yours. With `--reuse NAME` it keeps the cluster for the next run.
 
+`scripts/blood_check.sh` compares `bornage verify` with [a second implementation of its rules](docs/adr/0013-blood.md). It needs Linux on x86-64 and Clang, and downloads a compiler of 126 MB. If you change what `verify` decides, change `internal/engine/testdata/blood/judge.blood` as well, from the text of the ADR and not from the Go code.
+
 ## Add an operation
 
 1. Add an entry to `internal/catalog/catalog.go`. Leave out fields that can hold secrets or free text. If AWS answers only for a parent, [declare steps](docs/adr/0004-read-in-steps.md).

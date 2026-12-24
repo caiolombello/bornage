@@ -1,0 +1,6 @@
+Package {
+    name: "judge"
+    src: "."
+    entry: "judge.main"
+    caps: [.Fs, .Env, .Stdio]
+}
