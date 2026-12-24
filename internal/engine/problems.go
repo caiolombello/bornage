@@ -46,7 +46,7 @@ var problems = map[string]report.Problem{
 	"registry_denied":       {Hint: "the registry asks for a sign-in. Trivy uses the one that docker login left, or podman login on Linux, and the profile of the linked target for Amazon ECR in its own account and Region and for the add-ons of EKS"},
 	"registry_unreachable":  {Hint: "the registry could not be reached from this machine", Retryable: true},
 	"no_space":              {Hint: "the disk is full. Trivy needs a few GB in its cache, and room for the layers in TMPDIR"},
-	"config_invalid":        {Hint: "run: bornage target list"},
+	"config_invalid":        {Hint: "compare it with config.example.json"},
 }
 
 func problem(code string) *report.Problem {

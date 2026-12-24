@@ -98,13 +98,17 @@ func run(ctx context.Context, args []string, a *app, stderr io.Writer) int {
 				message = known
 			}
 		}
-		// These two add names from the catalog or the config, never user input.
+		// The first two add names from the catalog or the config, never user
+		// input. The third adds positions and rules, never a value.
 		var name *engine.NameError
 		var scope *config.ScopeError
+		var broken *config.InvalidError
 		if errors.As(err, &name) {
 			message = name
 		} else if errors.As(err, &scope) {
 			message = scope
+		} else if errors.As(err, &broken) {
+			message = broken
 		}
 		fmt.Fprintln(stderr, "bornage:", message)
 		return 2

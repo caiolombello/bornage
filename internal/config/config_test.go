@@ -49,8 +49,42 @@ func TestParse(t *testing.T) {
 		"relative audit log":   wrap(target, `,"audit_log":"audit.jsonl"`),
 		"audit log traversal":  wrap(target, `,"audit_log":"/var/../etc/x"`),
 	} {
-		if _, err := Parse([]byte(bad)); err != ErrInvalid {
+		if _, err := Parse([]byte(bad)); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// The reason says where to look and never repeats what the file holds.
+func TestInvalidSaysWhy(t *testing.T) {
+	lines := "{\n\"version\":1,\n\"targets\":[\n" + target + "\n]\n}"
+	cluster := `{"name":"c","context":"x","uid":"0f0e0d0c-0b0a-4908-8706-050403020100"}`
+	for _, c := range []struct{ old, new, reason string }{
+		{`"version":1,`, `"version":1`, "line 3 is not valid JSON"},
+		{lines, "", "line 1 is not valid JSON"},
+		{lines, lines + "\n{}", "line 7 is not valid JSON"},
+		{`"profile"`, `"DO_NOT_PRINT"`, "line 4 has a key that is unknown, repeated or in the wrong place"},
+		{`"profile":"p"`, `"profile":"p","profile":"DO_NOT_PRINT"`, "line 4 has a key that is unknown, repeated or in the wrong place"},
+		{`"profile"`, `"uid"`, "a key is in the wrong place, compare it with config.example.json"},
+		{`"111111111111"`, `111111111111`, "line 4 has a value of the wrong kind, such as a number without quotes"},
+		{lines, "\n\n" + strings.Replace(lines, `"111111111111"`, `111111111111`, 1), "line 6 has a value of the wrong kind, such as a number without quotes"},
+		{`:1,`, `:2,`, "version must be 1"},
+		{target, "", "it needs at least one target or cluster"},
+		{`"version":1,`, `"version":1,"audit_log":"DO_NOT_PRINT",`, "audit_log must be an absolute path"},
+		{`"111111111111"`, `"DO_NOT_PRINT"`, "targets[0].account must be 12 digits, in quotes"},
+		{`"us-east-1"`, `"DO_NOT_PRINT"`, "targets[0].region must be one Region, such as us-east-1"},
+		{`"R"`, `"DO_NOT_PRINT/R"`, "targets[0].role must be the name of the role, without its path or ARN"},
+		{`"p"`, `"DO NOT_PRINT"`, "targets[0].profile must be the name of an AWS CLI profile, without spaces"},
+		{`"name":"a"`, `"name":"DO NOT_PRINT"`, "targets[0].name must be 1 to 64 letters, digits, - or _"},
+		{target, target + "," + target, "targets[1].name is already taken by another target"},
+		{"\n]", "\n],\"clusters\":[" + cluster + "," + cluster + "]", "clusters[1].name is already taken by another cluster"},
+		{"\n]", "\n],\"clusters\":[" + strings.Replace(cluster, "}", `,"target":"DO_NOT_PRINT"}`, 1) + "]", "clusters[0].target is not the name of a target"},
+		{"\n]", "\n],\"groups\":{\"DO_NOT_PRINT\":[]}", "each group needs a name of letters, digits, - or _ and 1 to 16 targets"},
+		{"\n]", "\n],\"groups\":{\"g\":[\"DO_NOT_PRINT\"]}", "a group names a target twice, or one that does not exist"},
+	} {
+		_, err := Parse([]byte(strings.Replace(lines, c.old, c.new, 1)))
+		if !errors.Is(err, ErrInvalid) || err.Error() != "config is invalid: "+c.reason {
+			t.Errorf("want %q, got %v", c.reason, err)
 		}
 	}
 }
@@ -79,7 +113,7 @@ func TestLoadChecksTheFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, maxSize+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(filepath.Join(dir, "big")); err != ErrInvalid {
+	if _, err := Load(filepath.Join(dir, "big")); !errors.Is(err, ErrInvalid) {
 		t.Error("oversized file accepted")
 	}
 }
@@ -159,7 +193,7 @@ func TestClusters(t *testing.T) {
 		"the same name twice":   cluster + "," + cluster,
 		"name with a line feed": strings.Replace(cluster, `"name":"k"`, `"name":"k\n"`, 1),
 	} {
-		if _, err := Parse([]byte(wrap(target, `,"clusters":[`+bad+`]`))); err != ErrInvalid {
+		if _, err := Parse([]byte(wrap(target, `,"clusters":[`+bad+`]`))); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s accepted", name)
 		}
 	}

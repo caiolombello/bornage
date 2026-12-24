@@ -89,7 +89,7 @@ Each target binds one name to one account, Region and role.
 | `role` | Expected role name, without its path. For SSO use the full `AWSReservedSSO_NAME_SUFFIX`, as shown by `aws sts get-caller-identity` |
 | `connection` | Optional Steampipe connection name, required for `query` |
 
-Three optional top-level keys: `clusters` is [explained below](#read-a-kubernetes-cluster), `groups` names lists of targets for `--group`, and `audit_log` is an absolute path that receives one JSON line per run. There is no default target and no wildcard. The file must not be writable by group or others.
+Three optional top-level keys: `clusters` is [explained below](#read-a-kubernetes-cluster), `groups` names lists of targets for `--group`, and `audit_log` is an absolute path that receives one JSON line per run. There is no default target and no wildcard. The file must not be writable by group or others. When something is wrong with it, `bornage doctor` says what and where.
 
 ## Read a Kubernetes cluster
 
