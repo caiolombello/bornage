@@ -34,15 +34,16 @@ const (
 // blockade is that setting with its exclusions.
 type blockade struct {
 	account    string
-	mode       string // off, block-bidirectional, block-ingress, or empty when not known
-	exclusions map[string]gate
+	mode       string            // off, block-bidirectional, block-ingress, or empty when not known
+	exclusions map[string][]gate // all of a subnet or VPC, in no order that counts
 }
 
 // newBlockade reads the setting out of complete answers. Everything that is
 // still changing counts as not known.
 func newBlockade(account string, options, exclusions []report.Record, complete bool) *blockade {
-	b := &blockade{account: account, exclusions: map[string]gate{}}
-	if !complete || len(options) != 1 {
+	b := &blockade{account: account, exclusions: map[string][]gate{}}
+	nameless := func(r report.Record) bool { return r.Get("resource_arn") == nil } // it may be for any subnet
+	if !complete || len(options) != 1 || slices.ContainsFunc(exclusions, nameless) {
 		return b
 	}
 	mode, _ := options[0].Get("internet_gateway_block_mode").(string)
@@ -65,7 +66,7 @@ func newBlockade(account string, options, exclusions []report.Record, complete b
 				allows = gateOutbound
 			}
 		}
-		b.exclusions[id] = allows
+		b.exclusions[id] = append(b.exclusions[id], allows)
 	}
 	return b
 }
@@ -82,12 +83,7 @@ func (b *blockade) at(subnet report.Record) gate {
 	if b.mode == "off" {
 		return gateOpen
 	}
-	var allowed []gate
-	for _, name := range []string{id, vpc} {
-		if g, ok := b.exclusions[name]; ok {
-			allowed = append(allowed, g)
-		}
-	}
+	allowed := slices.Concat(b.exclusions[id], b.exclusions[vpc])
 	switch {
 	case slices.Contains(allowed, gateOpen):
 		return gateOpen

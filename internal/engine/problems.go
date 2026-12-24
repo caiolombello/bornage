@@ -29,6 +29,7 @@ var problems = map[string]report.Problem{
 	"search_incomplete":     {Hint: "the ID was not seen, but some reads failed or stopped early, so it may exist"},
 	"ambiguous_id":          {Hint: "several resource types share this name, use type/name"},
 	"not_compared":          {Hint: "one side lacks this read, or some names were withheld, so changes here may be missing"},
+	"not_in_snapshot":       {Hint: "the snapshot lacks this read or some of its fields, take a new one with: bornage snapshot"},
 	"context_not_found":     {Hint: "the kubeconfig or the context in the bornage config does not exist, or cannot be read"},
 	"cluster_mismatch":      {Hint: "the context leads to another cluster than the one in the bornage config, nothing was read. Compare the uid of its kube-system namespace"},
 	"cluster_denied":        {Hint: "the user of this context may not list this, compare it with: bornage policy --kubernetes"},

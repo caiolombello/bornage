@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `bornage verify no-internet-gateway-path ID...` checks that the internet has [no way into a subnet or VPC](docs/adr/0012-verify.md) through an internet gateway. The answer is `violated` with the path, `satisfied`, or `inconclusive` with the reason, and the reads behind it. The exit code is 0 only when all are satisfied
+- `--snapshot` judges a saved state without calling AWS, to check a change before and after
+- `bornage policy --verify` prints the six permissions it needs. They are not new
+- **Fixed:** with two exclusions from VPC Block Public Access for the same subnet or VPC, `exposed` and `trace` counted only the last one, and could take something open for closed. An exclusion without its resource now makes the answer not known. This affects 0.10.0 and 0.11.0
+
 ## 0.11.0 2026-12-23
 
 - **Fixed:** without a config, `bornage doctor` pointed at `bornage target list`, which fails too. It now points at `bornage config init`
