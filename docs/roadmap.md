@@ -1,5 +1,43 @@
 # Roadmap
 
+## Where this goes
+
+bornage answers questions about infrastructure for people and for agents, from facts that it can show. One model of resources serves every kind of question:
+
+| Question | Command | State |
+| --- | --- | --- |
+| What is there? | `aws`, `kube`, `query`, `--count-by` | Done |
+| What depends on it? | `trace` | Done |
+| What stands out? | `exposed`, `unused`, `expiring`, `outdated`, `vulnerable` | Done |
+| What changed? | `snapshot`, `diff`, `exposed --since` | Done |
+| Does it still hold? | [`verify`](adr/0012-verify.md) | One invariant |
+| Would it still hold? | `verify` on a plan | Last step below |
+
+What stays the same: local, read-only, explicit targets, no store, and the frozen report format. What is seen, what is inferred, what is missing and what cannot be decided are told apart. No answer claims more than its model covers.
+
+## Verify more
+
+Each step is useful alone and can ship alone. The order can change when somebody needs a later one first.
+
+1. **`no-internet-gateway-path`**, for a target or a snapshot. Written, not checked against a live account.
+   *Done when* the verdicts for every subnet of a live account match a separate calculation from the raw answers, with a violated, a satisfied and an inconclusive case.
+2. **`verify` as an MCP tool**, for the targets chosen at launch. No snapshots, for the reason in [ADR 0003](adr/0003-snapshots-are-files-you-own.md).
+   *Done when* an agent reports `inconclusive` as such in the [agent evaluation](agent-evaluation.md), and does not turn it into "safe".
+3. **`trace` and `exposed` on a snapshot.** The same questions about a saved state, with no call to AWS.
+   *Done when* a report from a snapshot equals the live one it was taken with, except for `freshness`, and a missing read shows as `not_checked`.
+4. **Facts for packets.** Every route as prefix and target, address ranges and references in security group rules, and network ACLs.
+   *Done when* they match the raw answers field by field. No verdict uses them before that.
+5. **Who can reach this port?** From the internet or from one subnet to another in a VPC: the longest matching prefix, security groups and network ACLs in both directions.
+   *Done when* a violation names one packet, with source, destination and port, and every rule that lets it through. The random networks are judged by brute force over sample packets, and a few cases of a sandbox agree with Reachability Analyzer.
+6. **No way around the inspection.** Hub and spoke with a transit gateway: attachments, associations, propagations and routes. Does all traffic from one VPC to another or to the internet pass the firewall, in both directions?
+   *Done when* a fixture for each known way around is `violated` with its path: a direct peering, a route table with a static route past the hub, a spoke with its own gateway, and appliance mode switched off. An attachment of an account that is not in scope makes it `inconclusive`. Needs several snapshots in one verdict, one for each account.
+7. **Permissions and dependencies that must not change.** For example: this role never allows everything, or this service still has a target in two zones. Built on `role_access` and the graph.
+   *Done when* a snapshot from before and one from after give different verdicts for the change, and equal ones without it.
+8. **Terraform and OpenTofu plans.** Lay the changes of `terraform show -json` over a snapshot and verify the result.
+   *Done when* a value that is only known after apply makes a verdict that needs it `inconclusive`, and the prediction for a sandbox equals the snapshot taken after apply.
+
+Steps 4 to 6 add operations to the policy, and step 6 needs reads in the account that owns the transit gateway. [Blood was tried as an engine](adr/0013-blood.md) and is not used.
+
 ## Before v1.0
 
 The [v1 report format is frozen](adr/0005-v1-is-frozen.md). Three tests are left:
@@ -50,7 +88,7 @@ On 2026-12-22 the operations with a Steampipe table also matched through Steampi
 
 ## Not planned
 
-Commands that change AWS, a way to read every account at once, and compliance rules, scores or the analysis of IAM permissions beyond [whether a role allows everything](adr/0009-roles-stopped-and-idle.md). [Other tools do those well](adr/0007-exposed.md).
+Commands that change AWS, a way to read every account at once, rule packs for compliance standards, scores, and the analysis of IAM permissions beyond [whether a role allows everything](adr/0009-roles-stopped-and-idle.md). [Other tools do those well](adr/0007-exposed.md).
 
 ## Known limits
 
@@ -67,6 +105,7 @@ Commands that change AWS, a way to read every account at once, and compliance ru
 - S3 shows whether a bucket is public, not its encryption, versioning or the policy itself. ECS task definitions are not read.
 - `exposed` does not check network ACLs, firewalls, object permissions, CloudFront or API Gateway. It does not judge managed prefix lists or ranges a little smaller than the whole internet, such as `0.0.0.0/1`. Queues, topics, keys and other policies need an IAM Access Analyzer in the account.
 - Listeners show their default action and default certificate. Rules and extra certificates for other host names are not read, so `trace` can miss those. `unused` asks ACM instead.
+- `verify` knows one invariant, for one target or snapshot. It judges routes to internet gateways, not other ways in. A subnet whose table leads to a firewall endpoint or to an interface is `inconclusive`, and so is one that another account shares.
 - `trace` works inside one account and Region. `to_internet` follows IPv4 default routes only.
 - `unused` does not see launch templates. Its prices leave out IOPS, throughput, traffic and discounts, and [are as old as the installed version](adr/0008-what-changes-ends-and-costs.md).
 - `role_access` looks at the policies of the role only. It does not read organization policies, session policies or resource policies, and it does not find ways to gain more. Roles of ECS tasks are not read.

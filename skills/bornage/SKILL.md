@@ -1,6 +1,6 @@
 ---
 name: bornage
-description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, what is unused and what it costs, what expires or loses support soon, which container images, running or in Amazon ECR, have known vulnerabilities (CVEs), what blocks an EKS upgrade, or what is public or open to the internet, across AWS accounts and Kubernetes clusters the operator has configured. Read-only. Not for changing anything or for reading logs, metrics or data.
+description: Read AWS inventory with the bornage CLI. Use when asked which AWS resources exist, how many there are, what state they are in, what depends on one, what is unused and what it costs, what expires or loses support soon, which container images, running or in Amazon ECR, have known vulnerabilities (CVEs), what blocks an EKS upgrade, what is public or open to the internet, or whether a subnet or VPC has a path from the internet, across AWS accounts and Kubernetes clusters the operator has configured. Read-only. Not for changing anything or for reading logs, metrics or data.
 ---
 
 # bornage
@@ -20,6 +20,7 @@ If you were given a target, read only that one and start with the question. Othe
 - What runs in a Kubernetes cluster: `bornage kube -c CLUSTER pods --count-by images`. What it leads to in AWS: `bornage trace -c CLUSTER deployment/NAMESPACE/NAME`. What is open or dangerous: `bornage exposed -c CLUSTER`
 - Which images have known vulnerabilities: `bornage vulnerable -c CLUSTER`. Packages and fixes of one: `bornage vulnerable -c CLUSTER nginx:1.29`. Who has one: `bornage vulnerable -c CLUSTER CVE-2025-30204`. The same for every image in the Amazon ECR of a target, to find what to build again: `bornage vulnerable -t TARGET CVE-2025-30204`. If images are `not_verified`, `--scan` examines them with the Trivy on this machine. It downloads them and takes minutes, so say that first. Run it again to go on. With `-t` it needs the name of one image
 - What EKS warns about before an upgrade, and old add-ons: `bornage outdated -t TARGET`
+- Whether the internet has a way into a subnet or VPC through an internet gateway: `bornage verify no-internet-gateway-path vpc-0123456789abcdef0 -t TARGET`. To check a change, run it with `--snapshot FILE` on a snapshot from before and one from after
 - What changed: `bornage snapshot -t TARGET before.json`, later `bornage diff before.json -t TARGET`
 
 Put each `--where` in single quotes: `'subnet_ids=ID'` equal, or a list that contains it. `'state!=in-use'` the opposite. `'instance_id='` not set. `'not_after<2027-01-31'`, `'size>=100'` for dates and numbers.
@@ -54,6 +55,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `to_internet` shows a default route, not whether traffic is allowed.
 - `unused` cannot see launch templates or other accounts. `not_checked` lists types it could not judge.
 - `exposed` shows configuration, which can be intended. Types in `not_checked` are unknown, so never call them safe. A `security_group` record is an open rule with no public address found behind it.
+- `verify` exits with 1 unless everything is `satisfied`, with the report on stdout. Pass on `path` for `violated`. `inconclusive` means nobody can tell: say what `because` names, and never call it safe. `satisfied` holds for that statement only, so do not call the subnet private.
 - `role_access` is `full`, `full_within_boundary` or `not_full`. `not_full` can still be a lot, and null means not known. Never call either safe.
 - `cluster_access` is `full`, `all_secrets`, `full_in_namespace`, `no_token` or `not_full`. The last one can still be a lot, and null means not known.
 - In `vulnerable`, `not_verified` means that nobody examined the image or that the answer proves nothing. Never call it clean. `why` tells the reason. `unconfirmed` means that Amazon Inspector lists nothing, which it also does when it recognized nothing. `none_known` holds for `scanned_at`, not forever. `unknown` severity is not low.

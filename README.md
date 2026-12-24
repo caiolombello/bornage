@@ -196,12 +196,13 @@ It downloads the images from their registries, and a database once a day, one to
 | `bornage expiring [TYPE]...` | List certificates close to their end, and Kubernetes, database and Lambda runtime versions whose support ends soon or already ended |
 | `bornage outdated [TYPE]...` | List what EKS warns about before an upgrade, and add-ons behind the default for the Kubernetes version |
 | `bornage vulnerable [IMAGE\|CVE]` | List the images that run in a cluster, or that Amazon ECR keeps, with their known vulnerabilities and fixes. `--scan` examines what nothing else did |
+| `bornage verify INVARIANT ID...` | Check a statement about subnets or VPCs, live or in a snapshot: `violated` with the path, `satisfied` or `inconclusive`. Exit code 0 only if all are satisfied |
 | `bornage snapshot FILE` | Save the inventory of one target to a file |
 | `bornage diff BEFORE [AFTER]` | Compare two snapshots, or one with the account now |
 | `bornage ops` | List operations, and the fields of one |
 | `bornage target list` | List configured targets and clusters |
 | `bornage doctor` | Check config and adapters. `--live` also checks identity |
-| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, `expiring`, `outdated` or `vulnerable`. `--optional` adds three reads. `--kubernetes` prints a ClusterRole |
+| `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, `expiring`, `outdated`, `vulnerable` or `verify`. `--optional` adds three reads. `--kubernetes` prints a ClusterRole |
 | `bornage mcp` | Serve the selected targets and clusters to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
 | `bornage config profiles` | List the AWS profiles on this machine, to choose from |
@@ -245,6 +246,12 @@ bornage query -t lab-east "select volume_id, size from aws_ebs_volume where stat
 # What changed since yesterday
 bornage snapshot -t lab-east yesterday.json
 bornage diff yesterday.json -t lab-east
+
+# Does no subnet of this VPC have a way in through an internet gateway?
+bornage verify no-internet-gateway-path vpc-0123456789abcdef0 -t lab-east
+
+# The same question about a saved state, without calling AWS
+bornage verify no-internet-gateway-path vpc-0123456789abcdef0 --snapshot yesterday.json
 ```
 
 Filters take `=`, `!=`, `<`, `>`, `<=` and `>=`. On a list, `=` means that it contains the value. An empty value means not set, so `'instance_id='` finds what has no instance. `!=` is the exact opposite of `=`, which includes rows without a value. A date stands for that whole day in UTC. Without quotes the shell reads `<` and `>` as redirection.
@@ -256,6 +263,16 @@ Filters take `=`, `!=`, `<`, `>`, `<=` and `>=`. On a list, `=` means that it co
 `exposed` describes configuration, which can be intended. It is not a compliance scan: for severities and standards use [Prowler or Powerpipe](docs/adr/0007-exposed.md). A type under `not_checked` is unknown, not safe. Queues, topics, keys and other policies are covered when the account has an [IAM Access Analyzer](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-getting-started.html) in that Region.
 
 `role_access` tells what someone gets who takes over an open instance or function. `full` allows every action on every resource. `not_full` can still be a lot, and empty means not known. [How it is decided](docs/adr/0009-roles-stopped-and-idle.md).
+
+`verify` gives one `status` for each subnet or VPC that you name:
+
+| `status` | Meaning |
+| --- | --- |
+| `violated` | Every hop of the way in was observed. `path` lists them |
+| `satisfied` | Every fact the answer rests on was observed, and no route leads to an open internet gateway |
+| `inconclusive` | Something was not seen or is outside the model. `because` names it. It is not good news |
+
+`evidence` names the reads behind the answer. Satisfied does not mean private: a load balancer, a peering, a transit gateway or a VPN can still lead there. [What the model covers](docs/adr/0012-verify.md).
 
 A snapshot, like the file from `exposed --save`, is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
 
@@ -287,7 +304,7 @@ The format is a table on a terminal and compact JSON elsewhere. Choose with `--f
 - `error` belongs to one scope and has a stable `code`, a `hint` and `retryable`. Other scopes still answer.
 - `freshness` is `live`, `may_be_cached` for Steampipe, or `local`.
 
-Exit codes: `0` success, including truncated results. `1` a scope, source or check failed, with the report on stdout. `2` usage or configuration error, with a message on stderr and nothing on stdout.
+Exit codes: `0` success, including truncated results. `1` a scope, source or check failed, with the report on stdout. For `verify` also any status other than `satisfied`. `2` usage or configuration error, with a message on stderr and nothing on stdout.
 
 Record and byte limits reduce what you receive. They do not reduce what AWS is asked for.
 
@@ -297,7 +314,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md), [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md), [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md), [`verify`](docs/adr/0012-verify.md), [why not Blood](docs/adr/0013-blood.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
 [Apache-2.0](LICENSE). Not affiliated with Amazon Web Services, Aqua Security, Turbot or the Cloud Native Computing Foundation.

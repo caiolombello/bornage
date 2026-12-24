@@ -894,7 +894,8 @@ It reads one target live, or with --snapshot a file that "bornage snapshot"
 wrote, without contacting anything. To check a change, run it on a snapshot
 from before and one from after. "-" reads the snapshot from standard input.
 
-The exit code is 0 only when every status is satisfied and no read failed.`,
+What is violated comes first, then what is inconclusive. The exit code is 0
+only when every status is satisfied and no read failed.`,
 		Example: `  bornage verify no-internet-gateway-path vpc-0123456789abcdef0 -t lab-east
   bornage verify no-internet-gateway-path subnet-0123456789abcdef0 --snapshot after.json`,
 		ValidArgs: []string{engine.NoInternetGatewayPath},
