@@ -331,6 +331,18 @@ func (w world) judge(t *testing.T, r *rand.Rand, spoil string) (map[string]strin
 		}
 		ops = append(ops, part)
 	}
+	records, data := judgeSnapshot(t, ops, slices.Sorted(maps.Keys(w.truth)))
+	out := map[string]string{}
+	for _, r := range records {
+		out[r.Get("id").(string)] = r.Get("status").(string)
+	}
+	return out, data
+}
+
+// judgeSnapshot saves the operations as a snapshot, reads it back and returns
+// the verdicts.
+func judgeSnapshot(t *testing.T, ops []map[string]any, subjects []string) ([]report.Record, string) {
+	t.Helper()
 	data, err := json.Marshal(map[string]any{"schema": snapshotSchema, "taken_at": "2026-12-01T00:00:00Z",
 		"scope": map[string]string{"target": "lab", "account": "111111111111", "region": "us-east-1"}, "operations": ops})
 	if err != nil {
@@ -338,17 +350,13 @@ func (w world) judge(t *testing.T, r *rand.Rand, spoil string) (map[string]strin
 	}
 	snap, err := ReadSnapshot(strings.NewReader(string(data)))
 	if err != nil {
-		t.Fatalf("%s: %v\n%s", spoil, err, data)
+		t.Fatalf("%v\n%s", err, data)
 	}
-	rep, err := VerifySnapshot(snap, slices.Sorted(maps.Keys(w.truth)))
+	rep, err := VerifySnapshot(snap, subjects)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]string{}
-	for _, r := range rep.Results[0].Records {
-		out[r.Get("id").(string)] = r.Get("status").(string)
-	}
-	return out, string(data)
+	return rep.Results[0].Records, string(data)
 }
 
 // On a world seen in full the verdict is the truth. Seeing less of it may only
