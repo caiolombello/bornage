@@ -10,14 +10,14 @@ bornage answers questions about infrastructure for people and for agents, from f
 | What depends on it? | `trace` | Done |
 | What stands out? | `exposed`, `unused`, `expiring`, `outdated`, `vulnerable` | Done |
 | What changed? | `snapshot`, `diff`, `exposed --since` | Done |
-| Does it still hold? | [`verify`](adr/0012-verify.md) | One invariant |
+| Does it still hold? | [`verify`](adr/0012-verify.md), judged [twice](adr/0014-two-judges.md) | One invariant |
 | Would it still hold? | `verify` on a plan | Last step below |
 
 What stays the same: local, read-only, explicit targets, no store, and the frozen report format. What is seen, what is inferred, what is missing and what cannot be decided are told apart. No answer claims more than its model covers.
 
 ## Verify more
 
-Each step is useful alone and can ship alone. The order can change when somebody needs a later one first.
+Each step is useful alone and can ship alone. An invariant is written for [both judges](adr/0014-two-judges.md), in Go and in Blood. The order can change when somebody needs a later one first.
 
 1. **`no-internet-gateway-path`**, for a target or a snapshot. Written, not checked against a live account.
    *Done when* the verdicts for every subnet of a live account match a separate calculation from the raw answers, with a violated, a satisfied and an inconclusive case.

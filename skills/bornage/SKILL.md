@@ -55,7 +55,7 @@ Without `--fields` you get a short default set. `"*"` returns every field and co
 - `to_internet` shows a default route, not whether traffic is allowed.
 - `unused` cannot see launch templates or other accounts. `not_checked` lists types it could not judge.
 - `exposed` shows configuration, which can be intended. Types in `not_checked` are unknown, so never call them safe. A `security_group` record is an open rule with no public address found behind it.
-- `verify` exits with 1 unless everything is `satisfied`, with the report on stdout. Pass on `path` for `violated`. `inconclusive` means nobody can tell: say what `because` names, and never call it safe. `satisfied` holds for that statement only, so do not call the subnet private.
+- `verify` exits with 1 unless everything is `satisfied`, with the report on stdout. Pass on `path` for `violated`. `inconclusive` means nobody can tell: say what `because` names, and never call it safe. `judges_disagree` and `judge_failed` there are faults of bornage, not of the network: say so and suggest a bug report. `satisfied` holds for that statement only, so do not call the subnet private.
 - `role_access` is `full`, `full_within_boundary` or `not_full`. `not_full` can still be a lot, and null means not known. Never call either safe.
 - `cluster_access` is `full`, `all_secrets`, `full_in_namespace`, `no_token` or `not_full`. The last one can still be a lot, and null means not known.
 - In `vulnerable`, `not_verified` means that nobody examined the image or that the answer proves nothing. Never call it clean. `why` tells the reason. `unconfirmed` means that Amazon Inspector lists nothing, which it also does when it recognized nothing. `none_known` holds for `scanned_at`, not forever. `unknown` severity is not low.

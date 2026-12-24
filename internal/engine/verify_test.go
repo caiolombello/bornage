@@ -173,7 +173,7 @@ func TestVerifyRequest(t *testing.T) {
 		if _, err := e.Verify(t.Context(), pick(t, e, "lab-east"), subjects); err != ErrVerify {
 			t.Errorf("%s: %v", name, err)
 		}
-		if _, err := VerifySnapshot(&Snapshot{}, subjects); err != ErrVerify {
+		if _, err := VerifySnapshot(t.Context(), &Snapshot{}, subjects); err != ErrVerify {
 			t.Errorf("%s, snapshot: %v", name, err)
 		}
 	}
@@ -331,7 +331,7 @@ func (w world) judge(t *testing.T, r *rand.Rand, spoil string) (map[string]strin
 		}
 		ops = append(ops, part)
 	}
-	records, data := judgeSnapshot(t, ops, slices.Sorted(maps.Keys(w.truth)))
+	_, records, data := judgeSnapshot(t, ops, slices.Sorted(maps.Keys(w.truth)))
 	out := map[string]string{}
 	for _, r := range records {
 		out[r.Get("id").(string)] = r.Get("status").(string)
@@ -340,8 +340,9 @@ func (w world) judge(t *testing.T, r *rand.Rand, spoil string) (map[string]strin
 }
 
 // judgeSnapshot saves the operations as a snapshot, reads it back and returns
-// the verdicts.
-func judgeSnapshot(t *testing.T, ops []map[string]any, subjects []string) ([]report.Record, string) {
+// the verdicts of the first judge alone. After the second one has spoken, a
+// mistake of the first would look like doubt.
+func judgeSnapshot(t *testing.T, ops []map[string]any, subjects []string) (*Snapshot, []report.Record, string) {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"schema": snapshotSchema, "taken_at": "2026-12-01T00:00:00Z",
 		"scope": map[string]string{"target": "lab", "account": "111111111111", "region": "us-east-1"}, "operations": ops})
@@ -352,11 +353,7 @@ func judgeSnapshot(t *testing.T, ops []map[string]any, subjects []string) ([]rep
 	if err != nil {
 		t.Fatalf("%v\n%s", err, data)
 	}
-	rep, err := VerifySnapshot(snap, subjects)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rep.Results[0].Records, string(data)
+	return snap, firstJudge(snap.Scope, newGraph(snap.verifyRows()), subjects), string(data)
 }
 
 // On a world seen in full the verdict is the truth. Seeing less of it may only

@@ -274,6 +274,8 @@ Filters take `=`, `!=`, `<`, `>`, `<=` and `>=`. On a list, `=` means that it co
 
 `evidence` names the reads behind the answer. Satisfied does not mean private: a load balancer, a peering, a transit gateway or a VPN can still lead there. [What the model covers](docs/adr/0012-verify.md).
 
+Every answer is worked out twice, by two programs that share no code: one in Go, and one in [Blood](https://github.com/anomalyco/blood) that runs in a sandbox and reaches nothing. When they differ, the status is `inconclusive` with `judges_disagree`, and that is a bug to [report](https://github.com/caiolombello/bornage/issues). [How that works](docs/adr/0014-two-judges.md).
+
 A snapshot, like the file from `exposed --save`, is a plain file with mode 0600. bornage keeps no copy, no history and no key. [Why, and how to encrypt it](docs/adr/0003-snapshots-are-files-you-own.md).
 
 ## Use it from an agent
@@ -314,7 +316,7 @@ Record and byte limits reduce what you receive. They do not reduce what AWS is a
 - [Does it help an agent? Measured, including where it does not](docs/agent-evaluation.md)
 - [Measured output size and time](docs/benchmark.md)
 - [Roadmap and known limits](docs/roadmap.md)
-- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md), [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md), [`verify`](docs/adr/0012-verify.md), [Blood as a second judge](docs/adr/0013-blood.md)
+- Decisions: [CLI adapters](docs/adr/0001-use-cli-adapters.md), [curated catalog](docs/adr/0002-curated-catalog.md), [snapshots](docs/adr/0003-snapshots-are-files-you-own.md), [reads in steps](docs/adr/0004-read-in-steps.md), [frozen v1 format](docs/adr/0005-v1-is-frozen.md), [Powerpipe and the AWS Agent Toolkit](docs/adr/0006-neighbours.md), [what `exposed` covers](docs/adr/0007-exposed.md), [changes, end dates and prices](docs/adr/0008-what-changes-ends-and-costs.md), [roles and idle resources](docs/adr/0009-roles-stopped-and-idle.md), [Kubernetes](docs/adr/0010-kubernetes.md), [known vulnerabilities](docs/adr/0011-known-vulnerabilities.md), [`verify`](docs/adr/0012-verify.md), [Blood, tried out](docs/adr/0013-blood.md), [two judges](docs/adr/0014-two-judges.md)
 - [Contributing](CONTRIBUTING.md) and [brand](docs/brand.md)
 
 [Apache-2.0](LICENSE). Not affiliated with Amazon Web Services, Aqua Security, Turbot or the Cloud Native Computing Foundation.

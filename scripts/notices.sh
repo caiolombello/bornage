@@ -1,5 +1,6 @@
 #!/bin/sh
-# Write THIRD_PARTY_NOTICES.txt from the modules linked into release builds.
+# Write THIRD_PARTY_NOTICES.txt from what is linked into release builds: the Go
+# modules, and the libraries of Blood in the module that `verify` runs.
 set -eu
 cd "$(dirname "$0")/.."
 out=THIRD_PARTY_NOTICES.txt
@@ -17,4 +18,8 @@ out=THIRD_PARTY_NOTICES.txt
 		done
 		[ -n "$found" ] || { echo "no license found for $path" >&2; exit 1; }
 	done
+	printf '\n================================================================\nBlood %s, in internal/judge/judge.wasm\n================================================================\n\n' "$(sed -n 's/^version=//p' scripts/blood_build.sh)"
+	echo "The module holds parts of the standard library of Blood. The notices below are those of the whole compiler, so not all of them concern it."
+	echo
+	cat internal/judge/NOTICES.txt
 } >"$out"
