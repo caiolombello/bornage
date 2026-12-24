@@ -267,6 +267,41 @@ func TestLocalCommands(t *testing.T) {
 	invoke(t, nil, 1, "doctor")
 }
 
+// The hint of doctor leads to what is wrong with the config, and the other
+// commands say the same.
+func TestDoctorSaysWhatIsWrongWithTheConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("BORNAGE_CONFIG", path)
+	check := func(hint string) {
+		t.Helper()
+		var rep struct {
+			Results []struct {
+				Error struct{ Code, Hint string }
+			}
+		}
+		out := invoke(t, nil, 1, "doctor")
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if got := rep.Results[0].Error; got.Code != "config_invalid" || got.Hint != hint {
+			t.Errorf("want %q, got %+v", hint, got)
+		}
+		var errs bytes.Buffer
+		if code := runTest(t.Context(), nil, new(bytes.Buffer), &errs, []string{"target", "list"}); code != 2 || errs.String() != "bornage: "+hint+"\n" {
+			t.Errorf("want %q, got %d %s", hint, code, errs.String())
+		}
+	}
+	check("config not found, run: bornage config init")
+	if err := os.WriteFile(path, []byte(`{"version":1,"targets":[{"name":"DO_NOT_PRINT"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("config is invalid: targets[0].profile must be the name of an AWS CLI profile, without spaces")
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	check("config must not be writable by group or others, run: chmod 600 ~/.config/bornage/config.json (or the path in BORNAGE_CONFIG)")
+}
+
 type broken struct{}
 
 func (broken) Write([]byte) (int, error) { return 0, errors.New("DO_NOT_PRINT") }

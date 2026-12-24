@@ -49,13 +49,24 @@ type Config struct {
 // Diagnostics are static so config content never reaches a terminal or log.
 var (
 	ErrMissing  = errors.New("config not found, run: bornage config init")
-	ErrWritable = errors.New("config must not be writable by group or others, run: chmod 600")
+	ErrWritable = errors.New("config must not be writable by group or others, run: chmod 600 ~/.config/bornage/config.json (or the path in BORNAGE_CONFIG)")
 	ErrInvalid  = errors.New("config is invalid, compare it with config.example.json")
 	ErrScope    = errors.New("select 1 to 16 configured targets with --target or --group")
 	ErrClusters = errors.New("select 1 to 16 configured clusters with --cluster")
 	ErrExists   = errors.New("config already exists, left unchanged")
 	ErrWrite    = errors.New("cannot write config")
 )
+
+// InvalidError says what is wrong and where. It names positions, keys and
+// rules, never a value from the file.
+type InvalidError struct{ reason string }
+
+func (e *InvalidError) Error() string { return "config is invalid: " + e.reason }
+func (e *InvalidError) Unwrap() error { return ErrInvalid }
+
+func invalid(format string, args ...any) error {
+	return &InvalidError{fmt.Sprintf(format, args...)}
+}
 
 const maxSize = 64 << 10
 
@@ -89,12 +100,12 @@ func Load(path string) (*Config, error) {
 		return nil, ErrMissing
 	}
 	if err != nil {
-		return nil, ErrInvalid
+		return nil, invalid("this user cannot read the file")
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, ErrInvalid
+		return nil, invalid("it is not a regular file")
 	}
 	// The file decides which accounts are reachable. Its integrity matters
 	// more than its confidentiality.
@@ -102,69 +113,124 @@ func Load(path string) (*Config, error) {
 		return nil, ErrWritable
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
-	if err != nil || len(data) > maxSize {
-		return nil, ErrInvalid
+	if err != nil {
+		return nil, invalid("this user cannot read the file")
+	}
+	if len(data) > maxSize {
+		return nil, invalid("it is larger than 64 KiB")
 	}
 	return Parse(data)
 }
 
 func Parse(data []byte) (*Config, error) {
-	if !strictKeys(json.NewDecoder(bytes.NewReader(data)), 0, false) {
-		return nil, ErrInvalid
+	line := func(offset int64) int {
+		return 1 + bytes.Count(data[:min(max(offset, 0), int64(len(data)))], []byte("\n"))
+	}
+	var syntax *json.SyntaxError
+	if err := json.Unmarshal(data, new(any)); errors.As(err, &syntax) {
+		return nil, invalid("line %d is not valid JSON", line(syntax.Offset))
+	}
+	keys := json.NewDecoder(bytes.NewReader(data))
+	if !strictKeys(keys, 0, false) {
+		return nil, invalid("line %d has a key that is unknown, repeated or in the wrong place", line(keys.InputOffset()))
 	}
 	var c Config
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF || !c.valid() {
-		return nil, ErrInvalid
+	if err := d.Decode(&c); err != nil {
+		var kind *json.UnmarshalTypeError
+		if errors.As(err, &kind) {
+			return nil, invalid("line %d has a value of the wrong kind, such as a number without quotes", line(kind.Offset))
+		}
+		return nil, invalid("a key is in the wrong place, compare it with config.example.json")
+	}
+	if reason := c.check(); reason != "" {
+		return nil, invalid("%s", reason)
 	}
 	return &c, nil
 }
 
-func (c *Config) valid() bool {
-	if c.Version != 1 || len(c.Targets)+len(c.Clusters) == 0 || len(c.Targets) > 64 || len(c.Clusters) > 64 || len(c.Groups) > 32 {
-		return false
+// check returns what is wrong with the values, or nothing.
+func (c *Config) check() string {
+	switch {
+	case c.Version != 1:
+		return "version must be 1"
+	case len(c.Targets)+len(c.Clusters) == 0:
+		return "it needs at least one target or cluster"
+	case len(c.Targets) > 64 || len(c.Clusters) > 64 || len(c.Groups) > 32:
+		return "it can hold 64 targets, 64 clusters and 32 groups"
+	case c.AuditLog != "" && !cleanPath(c.AuditLog):
+		return "audit_log must be an absolute path"
 	}
-	if c.AuditLog != "" && (!filepath.IsAbs(c.AuditLog) || filepath.Clean(c.AuditLog) != c.AuditLog) {
-		return false
-	}
+	const nameRule = "name must be 1 to 64 letters, digits, - or _"
 	names, connections := map[string]bool{}, map[string]bool{}
-	for _, t := range c.Targets {
-		if !namePattern.MatchString(t.Name) || names[t.Name] || !profilePattern.MatchString(t.Profile) ||
-			!rolePattern.MatchString(t.Role) || !regionPattern.MatchString(t.Region) || !accountPattern.MatchString(t.Account) {
-			return false
+	for i, t := range c.Targets {
+		reason := ""
+		switch {
+		case !namePattern.MatchString(t.Name):
+			reason = nameRule
+		case names[t.Name]:
+			reason = "name is already taken by another target"
+		case !profilePattern.MatchString(t.Profile):
+			reason = "profile must be the name of an AWS CLI profile, without spaces"
+		case !accountPattern.MatchString(t.Account):
+			reason = "account must be 12 digits, in quotes"
+		case !regionPattern.MatchString(t.Region):
+			reason = "region must be one Region, such as us-east-1"
+		case !rolePattern.MatchString(t.Role):
+			reason = "role must be the name of the role, without its path or ARN"
+		case t.Connection != "" && !connectionPattern.MatchString(t.Connection):
+			reason = "connection must be the name of a Steampipe connection"
+		case t.Connection != "" && connections[t.Connection]:
+			reason = "connection is already taken by another target"
 		}
-		names[t.Name] = true
-		if t.Connection != "" {
-			if !connectionPattern.MatchString(t.Connection) || connections[t.Connection] {
-				return false
-			}
-			connections[t.Connection] = true
+		if reason != "" {
+			return fmt.Sprintf("targets[%d].%s", i, reason)
 		}
+		names[t.Name], connections[t.Connection] = true, true
 	}
 	clusters := map[string]bool{}
-	for _, k := range c.Clusters {
-		if !namePattern.MatchString(k.Name) || clusters[k.Name] || !contextPattern.MatchString(k.Context) || !uidPattern.MatchString(k.UID) ||
-			(k.Kubeconfig != "" && (!filepath.IsAbs(k.Kubeconfig) || filepath.Clean(k.Kubeconfig) != k.Kubeconfig)) ||
-			(k.Target != "" && !names[k.Target]) || (k.EKSCluster != "" && (k.Target == "" || !eksPattern.MatchString(k.EKSCluster))) {
-			return false
+	for i, k := range c.Clusters {
+		reason := ""
+		switch {
+		case !namePattern.MatchString(k.Name):
+			reason = nameRule
+		case clusters[k.Name]:
+			reason = "name is already taken by another cluster"
+		case !contextPattern.MatchString(k.Context):
+			reason = "context must be the name of a kubectl context, without spaces"
+		case !uidPattern.MatchString(k.UID):
+			reason = "uid must be the uid of the kube-system namespace"
+		case k.Kubeconfig != "" && !cleanPath(k.Kubeconfig):
+			reason = "kubeconfig must be an absolute path"
+		case k.Target != "" && !names[k.Target]:
+			reason = "target is not the name of a target"
+		case k.EKSCluster != "" && k.Target == "":
+			reason = "eks_cluster needs a target"
+		case k.EKSCluster != "" && !eksPattern.MatchString(k.EKSCluster):
+			reason = "eks_cluster must be the name of a cluster in EKS"
+		}
+		if reason != "" {
+			return fmt.Sprintf("clusters[%d].%s", i, reason)
 		}
 		clusters[k.Name] = true
 	}
 	for g, members := range c.Groups {
 		if !namePattern.MatchString(g) || len(members) == 0 || len(members) > 16 {
-			return false
+			return "each group needs a name of letters, digits, - or _ and 1 to 16 targets"
 		}
 		seen := map[string]bool{}
 		for _, m := range members {
 			if !names[m] || seen[m] {
-				return false
+				return "a group names a target twice, or one that does not exist"
 			}
 			seen[m] = true
 		}
 	}
-	return true
+	return ""
 }
+
+func cleanPath(path string) bool { return filepath.IsAbs(path) && filepath.Clean(path) == path }
 
 // strictKeys rejects duplicate and case-folded keys, which encoding/json
 // would otherwise accept silently. Group names are data, so they are exempt
