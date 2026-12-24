@@ -253,6 +253,10 @@ func TestVerify(t *testing.T) {
 	if !strings.Contains(out, `"status":"violated"`) || !strings.Contains(out, `"path":["internet","igw-`) {
 		t.Fatal(out)
 	}
+	// A short report shows what is wrong first, and what it cuts still counts.
+	if out := invoke(t, nil, 1, "verify", rule, private, public, "--snapshot", before, "--limit", "1"); !strings.Contains(out, `"id":"`+public+`","status":"violated"`) || !strings.Contains(out, `"truncated":["records"]`) {
+		t.Fatal(out)
+	}
 	// A pipe keeps the file off the disk.
 	var piped, errs bytes.Buffer
 	if code := run(t.Context(), append(args, "-"), &app{in: bytes.NewReader(data), out: &piped}, &errs); code != 0 {

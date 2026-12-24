@@ -165,6 +165,11 @@ func verify(sc report.Scope, ops []*catalog.Op, rows [][]report.Record, sources 
 			res.Records = append(res.Records, v.subnet(id).record("subnet", id))
 		}
 	}
+	// --limit and --bytes cut the end, and what is wrong must not be there.
+	order := []any{violated, inconclusive, satisfied}
+	slices.SortStableFunc(res.Records, func(a, b report.Record) int {
+		return slices.Index(order, a.Get("status")) - slices.Index(order, b.Get("status"))
+	})
 	res.Matched = len(res.Records)
 	v.g.account(&res)
 	return res
