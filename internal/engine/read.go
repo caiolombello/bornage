@@ -63,23 +63,33 @@ func (e *Engine) start(ctx context.Context, tool string, args ...string) ([]byte
 // attest confirms that the profile resolves to the configured account and
 // role before anything else is read with it.
 func (e *Engine) attest(ctx context.Context, t config.Target) string {
+	account, role, code := e.identity(ctx, t)
+	if code == "" && (role == "" || account != t.Account || role != t.Role) {
+		return "identity_mismatch"
+	}
+	return code
+}
+
+// identity asks AWS who the profile is. The role is empty for anything but an
+// assumed role, such as an IAM user or root.
+func (e *Engine) identity(ctx context.Context, t config.Target) (account, role, code string) {
 	data, code := e.aws(ctx, t, "sts", "get-caller-identity", "--query", "{Account:Account,Arn:Arn}")
 	if code != "" {
-		return code
+		return "", "", code
 	}
 	var caller struct{ Account, Arn string }
 	if !decode(data, &caller) {
-		return "invalid_response"
+		return "", "", "invalid_response"
 	}
 	arn := strings.Split(caller.Arn, ":")
-	if caller.Account != t.Account || len(arn) != 6 || arn[0] != "arn" || arn[2] != "sts" || arn[3] != "" || arn[4] != t.Account {
-		return "identity_mismatch"
+	if len(arn) != 6 || arn[0] != "arn" || arn[2] != "sts" || arn[3] != "" || arn[4] != caller.Account {
+		return caller.Account, "", ""
 	}
 	principal := strings.Split(arn[5], "/")
-	if len(principal) != 3 || principal[0] != "assumed-role" || principal[1] != t.Role || principal[2] == "" {
-		return "identity_mismatch"
+	if len(principal) != 3 || principal[0] != "assumed-role" || principal[2] == "" {
+		return caller.Account, "", ""
 	}
-	return ""
+	return caller.Account, principal[1], ""
 }
 
 // items is the part of a projection that lists rows.

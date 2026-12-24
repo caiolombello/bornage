@@ -65,9 +65,18 @@ You need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getti
 
 1. [Install bornage](#install)
 2. Create a role for bornage. `bornage policy` prints the least-privilege policy. With `--optional` it also allows three reads that [commands can do without](docs/adr/0009-roles-stopped-and-idle.md): what IAM roles allow, what AWS Compute Optimizer calls idle, and which roles EKS Pod Identity gives out.
-3. Run `bornage config init`, then edit `~/.config/bornage/config.json`. See [config.example.json](config.example.json).
-4. Sign in with your usual command, such as `aws sso login`. bornage never signs in for you.
-5. Run `bornage doctor --live -t NAME` to confirm the account and role.
+3. Sign in with your usual command, such as `aws sso login`. bornage never signs in for you.
+4. Choose the profiles bornage may read. `bornage config profiles` lists those on your machine.
+
+   ```sh
+   bornage config init --profile sandbox --profile prod=company-production
+   ```
+
+   This asks AWS for the account and role behind each profile and writes `~/.config/bornage/config.json`. `prod` is the name you give to that target. Add `--region` for profiles without a Region. If one profile does not answer, nothing is written and the report says what each one needs. An existing config is never changed.
+5. Read the accounts and roles it prints. They should be the ones you mean, with the role from step 2.
+6. Run `bornage doctor --live -t NAME` to confirm the account and role.
+
+You can also write the file by hand. `bornage config init` without a profile writes one to fill in, like [config.example.json](config.example.json).
 
 Each target binds one name to one account, Region and role.
 
@@ -195,7 +204,8 @@ It downloads the images from their registries, and a database once a day, one to
 | `bornage policy` | Print the IAM policy for the catalog, some operations, `trace` and `unused`, `exposed`, `expiring`, `outdated` or `vulnerable`. `--optional` adds three reads. `--kubernetes` prints a ClusterRole |
 | `bornage mcp` | Serve the selected targets and clusters to an MCP client over stdio |
 | `bornage schema` | Print the JSON Schema of reports |
-| `bornage config init` | Write a starter config |
+| `bornage config profiles` | List the AWS profiles on this machine, to choose from |
+| `bornage config init` | Write a config from the profiles you name with `--profile`, or a starter to edit |
 | `bornage completion SHELL` | Print shell completion, including target names |
 
 ```sh

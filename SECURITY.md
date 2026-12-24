@@ -7,7 +7,7 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 - **A dedicated read-only IAM role.** This is the main control. `bornage policy` prints the actions the catalog needs, limited to your Regions. It leaves out three that are optional: with `--optional` the role can read every IAM policy in the account, without a limit on the Region, because IAM has none. Most of the actions support no resource-level restriction, and the rest must cover every bucket and snapshot. It also denies `kms:Decrypt`, because Lambda otherwise returns decrypted environment variables to anyone who may list functions. The Steampipe plugin may need more. Review that separately.
 - **A reader for each cluster.** `bornage policy --kubernetes` prints a ClusterRole that may list 20 kinds. Kubernetes cannot hide part of an object, so this user can see environment variables in pods and jobs. bornage drops them, but whoever holds the credentials can read them. Do not point bornage at an administrator context.
 - **A trusted host.** bornage trusts `HOME`, `PATH`, the adapters, the AWS config with its credential helpers, and its own config file.
-- **Isolation from the agent.** An agent with a general shell can run `aws` directly or edit the config. If you rely on bornage as a boundary, give the agent the MCP server or a tool allowlist, and keep the config, the audit log and `PATH` out of its reach.
+- **Isolation from the agent.** An agent with a general shell can run `aws` directly or edit the config, and where there is no config it can write one with `bornage config init`. If you rely on bornage as a boundary, give the agent the MCP server or a tool allowlist, and keep the config, the audit log and `PATH` out of its reach.
 
 ## What bornage enforces
 
@@ -23,6 +23,7 @@ bornage reads infrastructure metadata for people and for agents that may be mani
 | Resource exhaustion | 10,000 items per read, 100 calls per step of a read, 32 MiB per process, 16 targets, 8 processes, a deadline, and record and byte budgets. Cancelling kills the whole process group |
 | Inherited credentials or endpoints | Adapters start with a short, fixed environment. Access keys, proxies, custom config paths and endpoint overrides are not passed on |
 | Tampered scope | A config writable by group or others is refused |
+| A scope nobody chose | With `--profile`, `config init` takes only profiles named one by one, 16 at most, and never changes an existing config. It writes the account and role that STS returns, for the operator to check. Both `config` commands read no target and leave no line in the audit log. The MCP server has neither |
 | Edited snapshots and findings | `diff` and `exposed --since` validate every value in a file as strictly as an adapter reply. Files are created with mode 0600 and never overwritten |
 | Unrecorded use | With `audit_log` set, bornage does not run if the log cannot be opened. Entries hold scope, operation, counts and error codes. They hold no records and no filter values |
 

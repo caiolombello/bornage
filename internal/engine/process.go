@@ -141,7 +141,7 @@ type diagnostic struct {
 
 var awsDiagnostics = []diagnostic{
 	{"unsupported_tool", []string{"unknown options:", "argument operation: invalid choice", "argument command: invalid choice"}},
-	{"session_expired", []string{"expiredtoken", "token has expired", "sso session", "error loading sso token", "requestexpired", "aws sso login"}},
+	{"session_expired", []string{"expiredtoken", "token has expired", "sso session", "error loading sso token", "requestexpired", "aws sso login", "error loading login session token", "reauthenticate with 'aws login'"}},
 	{"access_denied", []string{"unauthorizedoperation", "accessdenied", "not authorized to perform", "authorizationerror"}},
 	{"throttled", []string{"throttling", "requestlimitexceeded", "toomanyrequests", "rate exceeded", "slowdown"}},
 	{"not_scanned", []string{"(scannotfoundexception)"}},
@@ -150,6 +150,7 @@ var awsDiagnostics = []diagnostic{
 	{"not_enabled", []string{"optinrequired"}},
 	{"unset", []string{"nosuchpublicaccessblockconfiguration", "nosuchbucketpolicy"}},
 	{"profile_not_found", []string{"config profile"}},
+	{"aws_config_invalid", []string{"unable to parse config file"}},
 	{"credentials_missing", []string{"unable to locate credentials", "no credential providers", "partial credentials"}},
 	{"credentials_rejected", []string{"invalidclienttokenid", "unrecognizedclient", "signaturedoesnotmatch", "authfailure"}},
 	{"network_unreachable", []string{"could not connect to the endpoint", "connect timeout", "name or service not known", "connection was closed", "no such host"}},

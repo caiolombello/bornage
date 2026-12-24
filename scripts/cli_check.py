@@ -375,7 +375,22 @@ class FakeAWS(BaseHTTPRequestHandler):
         pass
 
 
-def run(home, real, args, items=5, throttle=lambda seen: False):
+# A profile for SSO without a sign-in. The AWS CLI stops before any request.
+SIGNED_OUT = f"""
+[profile "two words"]
+region = us-east-1
+[profile signed-out]
+region = us-east-1
+sso_session = made-up
+sso_account_id = {ACCOUNT}
+sso_role_name = BornageReadOnly
+[sso-session made-up]
+sso_start_url = https://sso.invalid/start
+sso_region = us-east-1
+"""
+
+
+def run(home, real, args, items=5, throttle=lambda seen: False, config="config.json"):
     """Run bornage against its own fake AWS. throttle says whether to refuse a
     call, given how many times its action was seen."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAWS)
@@ -393,7 +408,7 @@ exec {shlex.quote(os.path.realpath(real))} "$@" --endpoint-url "http://$host"
     answers = "\n".join(f"*/{kind}*) echo {shlex.quote(json.dumps({'kind': 'List', 'items': cluster(kind)}))} ;;" for kind in ("namespaces", "nodes", "pods", "cronjobs"))
     (path / "kubectl").write_text(KUBECTL % answers)
     (path / "kubectl").chmod(0o755)
-    env = {"HOME": str(home), "PATH": f"{path}:/usr/bin:/bin", "BORNAGE_CONFIG": str(home / "config.json")}
+    env = {"HOME": str(home), "PATH": f"{path}:/usr/bin:/bin", "BORNAGE_CONFIG": str(home / config)}
     out = subprocess.run([home / "bornage", *args, "--timeout", "2m"], env=env, capture_output=True, text=True)
     server.shutdown()
     report = json.loads(out.stdout)
@@ -408,7 +423,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
         (home / ".aws").mkdir()
-        (home / ".aws/config").write_text("[profile lab]\naws_access_key_id = made-up\naws_secret_access_key = made-up\n")
+        (home / ".aws/config").write_text("[profile lab]\naws_access_key_id = made-up\naws_secret_access_key = made-up\n" + SIGNED_OUT)
         config = home / "config.json"
         config.write_text(json.dumps({"version": 1, "targets": [
             {"name": "lab", "profile": "lab", "account": ACCOUNT, "region": "us-east-1", "role": "BornageReadOnly"}],
@@ -517,6 +532,24 @@ def main():
             _, result, error, code, _ = run(home, real, ["vulnerable", "-t", "lab"], throttle=always)
             return code == 1 and not result["records"] and result["not_checked"] == ["ecr_image"], f"exit {code}, error {error}, {result.get('sources')}"
 
+        def profiles():
+            _, result, error, code, calls = run(home, real, ["config", "profiles"], config="none.json")
+            got = [r["profile"] for r in result["records"]]
+            return code == 0 and not calls and got[-2:] == ["lab", "signed-out"] and "1 name left out" in result["note"], f"exit {code}, error {error}, {got}"
+
+        def setup():
+            """A config from a profile that answers, and none when one does not."""
+            new = home / "setup/config.json"
+            init = lambda *args: run(home, real, ["config", "init", *args], config="setup/config.json")
+            _, _, error, code, _ = init("--profile", "lab")
+            got = [code, error]
+            report, _, _, code, _ = init("--profile", "lab", "--profile", "signed-out", "--profile", "missing", "--region", "us-east-1")
+            got += [code] + [(r.get("error") or {}).get("code") for r in report["results"]] + [new.exists()]
+            _, _, _, code, _ = init("--profile", "sandbox=lab", "--region", "us-east-1")
+            got += [code, json.loads(new.read_text())["targets"]]
+            want = {"name": "sandbox", "profile": "lab", "account": ACCOUNT, "region": "us-east-1", "role": "BornageReadOnly"}
+            return got == [1, "region_missing", 1, None, "session_expired", "profile_not_found", None, False, 0, [want]], got
+
         cases = [(lists, (tuple(c.split()), items, CAP, items > CAP)) for items in (CAP, CAP + 500)
                  for c in ("ec2 describe-volumes", "ec2 describe-addresses", "elbv2 describe-target-groups", "acm list-certificates", "elb describe-load-balancers")]
         # One call per parent, or per batch of names. More parents than the call limit is an incomplete read.
@@ -532,7 +565,7 @@ def main():
             ("iam get-account-authorization-details", CAP + 500, CAP, True), ("compute-optimizer get-idle-recommendations", 100, 100, False),
             ("compute-optimizer get-idle-recommendations", 105, 100, True))]
         cases += [(throttled, ((op["Service"], op["Command"]),)) for op in catalog if not op["Lookup"]]
-        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ()), (outdated, ()), (vulnerable, ()), (vulnerable_throttled, ()), (registry, ()), (registry_about, ()), (registry_throttled, ())]
+        cases += [(once, ()), (third_page, ()), (trace, ()), (exposed, ()), (expiring, ()), (targets, ()), (roles, ()), (idle, ()), (idle_is_off, ()), (outdated, ()), (vulnerable, ()), (vulnerable_throttled, ()), (registry, ()), (registry_about, ()), (registry_throttled, ()), (profiles, ()), (setup, ())]
         cases = [c for c in cases if all(word in f"{c[0].__name__} {c[1]}" for word in sys.argv[1:])]
         failed = 0
         with ThreadPoolExecutor(max(2, os.cpu_count() // 3)) as pool:

@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 2026-12-23
 
 - **Fixed:** without a config, `bornage doctor` pointed at `bornage target list`, which fails too. It now points at `bornage config init`
 - When the config is invalid, every command says what is wrong and where, such as `targets[0].account must be 12 digits, in quotes`, and never repeats a value from the file. When others can write to it, the message names the file
+- `bornage config init --profile NAME=PROFILE` writes the config from AWS profiles that you name, with the account and role that AWS returns for each. It writes nothing unless all of them answer, says what each one needs, and never signs in or changes an existing config. Without `--profile` it writes the same starter as before
+- `bornage config profiles` lists the AWS profiles on the machine, to choose from
+- A session from `aws login` that ended is `session_expired`, and an AWS config that cannot be parsed is `aws_config_invalid`. Both were `adapter_failed`
 
 ## 0.10.0 2026-12-23
 
