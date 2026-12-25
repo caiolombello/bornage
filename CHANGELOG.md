@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 2026-12-25
 
 - `bornage verify` works out every answer twice, with [two programs that share no code](docs/adr/0014-two-judges.md). The second is written in [Blood](https://github.com/anomalyco/blood) and runs inside bornage in a WebAssembly sandbox, without files, network or credentials. An answer stands only when both agree. If not, it is `inconclusive` with `judges_disagree` or `judge_failed`
 - Nothing else to install. `verify` takes about 0.1 s longer, and the program grows by 3 MB
