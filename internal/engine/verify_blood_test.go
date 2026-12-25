@@ -4,14 +4,12 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
-	"github.com/caiolombello/bornage/internal/report"
+	"github.com/caiolombello/bornage/internal/judge"
 )
 
 // upset changes some facts of a world at random, into what AWS may answer, what
@@ -94,67 +92,54 @@ func (w world) upset(r *rand.Rand) []map[string]any {
 	return ops
 }
 
-// ruled writes a verdict the way the second judge does.
-func ruled(r report.Record) string {
-	list := func(field string) string {
-		values, _ := r.Get(field).([]string)
-		return strings.Join(values, ",")
-	}
-	association, _ := r.Get("association").(string)
-	return fmt.Sprintf("%s %s because=%s path=%s association=%s", r.Get("id"), r.Get("status"), list("because"), list("path"), association)
-}
-
-// The same rules, written a second time in another language and without this
-// code. BORNAGE_JUDGE names that program; scripts/blood_check.sh builds it.
+// Both judges on the same worlds, each before it knows what the other says.
 func TestVerifyAgainstBlood(t *testing.T) {
-	judge := os.Getenv("BORNAGE_JUDGE")
-	if judge == "" {
-		t.Skip("BORNAGE_JUDGE is not set")
-	}
-	r := rand.New(rand.NewPCG(3, 4))
-	var tasks strings.Builder
-	var want, input []string
+	var lock sync.Mutex
+	verdicts, differ := 0, 0
 	reasons := map[string]int{}
-	for range 20000 {
+	compare := func(t *testing.T, r *rand.Rand) {
 		w := makeWorld(r)
 		subjects := append(slices.Sorted(maps.Keys(w.truth)), "subnet-000000ff", "vpc-000000ff")
-		records, data := judgeSnapshot(t, w.upset(r), subjects)
-		for _, record := range records {
-			want, input = append(want, ruled(record)), append(input, data)
+		snap, records, data := judgeSnapshot(t, w.upset(r), subjects)
+		task, err := judgeTask(snap.Scope, snap.Operations, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := judge.Ask(t.Context(), task)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, data)
+		}
+		got := strings.Split(strings.TrimSuffix(answer, "\n"), "\n")
+		if len(got) != len(records) {
+			t.Fatalf("%d verdicts, want %d\n%s", len(got), len(records), data)
+		}
+		lock.Lock()
+		defer lock.Unlock()
+		for i, record := range records {
+			if verdicts++; got[i] != ruled(record) {
+				if differ++; differ <= 5 {
+					t.Errorf("Blood: %s\n   Go: %s\n%s", got[i], ruled(record), data)
+				}
+			}
 			for _, why := range record.Get("because").([]string) {
 				code, _, _ := strings.Cut(why, ":")
 				reasons[record.Get("status").(string)+" "+code]++
 			}
 		}
-		ids := make([]string, len(records)) // in the order of the report
-		for i, record := range records {
-			ids[i] = fmt.Sprintf("%q", record.Get("id"))
+	}
+	const shards = 8
+	t.Run("worlds", func(t *testing.T) {
+		for shard := range uint64(shards) {
+			t.Run(fmt.Sprint(shard), func(t *testing.T) {
+				t.Parallel()
+				r := rand.New(rand.NewPCG(3, shard))
+				for range 20000 / shards {
+					compare(t, r)
+				}
+			})
 		}
-		fmt.Fprintf(&tasks, `{"subjects":[%s],"snapshot":%s}`+"\n", strings.Join(ids, ","), data)
-	}
-	file := filepath.Join(t.TempDir(), "tasks")
-	if err := os.WriteFile(file, []byte(tasks.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(t.Context(), judge, file)
-	cmd.Env = []string{} // it needs nothing
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(got) != len(want) {
-		t.Fatalf("%d verdicts, want %d", len(got), len(want))
-	}
-	differ := 0
-	for i := range want {
-		if got[i] != want[i] {
-			if differ++; differ <= 5 {
-				t.Errorf("Blood: %s\n   Go: %s\n%s", got[i], want[i], input[i])
-			}
-		}
-	}
-	t.Logf("%d verdicts, %d differ: %v", len(want), differ, reasons)
+	})
+	t.Logf("%d verdicts, %d differ: %v", verdicts, differ, reasons)
 	for _, reason := range []string{
 		"violated route_to_internet_gateway", "satisfied no_gateway_route", "satisfied gateway_not_attached", "satisfied vpc_block", "satisfied every_subnet_satisfied",
 		"inconclusive not_found", "inconclusive subnets_incomplete", "inconclusive no_subnets_observed", "inconclusive owned_by_another_account", "inconclusive route_table_not_visible",

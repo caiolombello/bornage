@@ -1,7 +1,9 @@
 # 0013 Blood checks `verify`, and is not shipped
 
-- Status: accepted
+- Status: accepted, replaced in part by [0014](0014-two-judges.md) on the same day: the judge is now inside bornage
 - Date: 2026-12-24
+
+> What follows is the decision as it was made for 0.12.0. The experiment and its numbers still stand. Out of date are the title, "Blood is not a dependency and not in a release", and everything about `scripts/blood_check.sh`, its job in CI and the test that is skipped: [0014](0014-two-judges.md) says how it is now.
 
 ## Context
 
@@ -57,7 +59,7 @@ But a route table does not take steps. The invariant is one walk over a graph th
 
 ## The second judge
 
-The program of the experiment was a port: the same steps in another language, so it would repeat the mistakes too. It was thrown away for this. [The judge](../../internal/engine/testdata/blood/judge.blood) is about 330 lines of Blood, written from the rules in [0012](0012-verify.md). It shares no code with `verify` and is built differently: no graph and no index, every question is answered by looking through the rows of the snapshot again.
+The program of the experiment was a port: the same steps in another language, so it would repeat the mistakes too. It was thrown away for this. The judge ([as it was then](https://github.com/caiolombello/bornage/blob/v0.12.0/internal/engine/testdata/blood/judge.blood)) is about 330 lines of Blood, written from the rules in [0012](0012-verify.md). It shares no code with `verify` and is built differently: no graph and no index, every question is answered by looking through the rows of the snapshot again.
 
 `TestVerifyAgainstBlood` makes 20,000 random networks and spoils them: a VPC that is not known, a table without its main flag, two exclusions for one subnet, a setting that is still changing, a read that is missing, failed, cut or lacks a field. Nobody knows the right verdict from how such a network was made, which is what a second judge is for. It compares 114,656 verdicts, at least 100 for each reason.
 

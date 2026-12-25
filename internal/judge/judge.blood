@@ -1,23 +1,39 @@
-/// A second opinion on `bornage verify no-internet-gateway-path`, for tests only.
+/// The second opinion on `bornage verify no-internet-gateway-path`. It runs inside bornage, as the
+/// WebAssembly module next to this file: scripts/blood_build.sh builds it.
 ///
 /// It is written from the rules in docs/adr/0012-verify.md and not from verify.go, and shares no
-/// code with it: no graph, no index, every question answered by looking through the rows again.
+/// code with it: no graph, only the rows, and for each kind of ID the place where its row is.
 /// Where the two disagree, one of them is wrong or the rules do not say.
 ///
-/// Each line of the input file is {"snapshot": {...}, "subjects": ["subnet-...", "vpc-..."]},
-/// with a snapshot as `bornage snapshot` writes it. Each line of the output is one verdict.
+/// A task is {"snapshot": {...}, "subjects": ["subnet-...", "vpc-..."]}, with a snapshot as
+/// `bornage snapshot` writes it. The answer has one line for each subject.
 namespace judge
 
 /// The answer to one read. Rows of a read that failed, or that lacks a field, do not count.
 pub struct Read {
     rows: Vec<std.json.Value>,
     complete: bool,
+    /// Where the first row with an ID is. The ID is the first of the fields that the read needs.
+    places: Map<str, u64>,
+}
+
+/// What the route tables say about who uses them, gathered once: a VPC asks for each subnet.
+pub struct Tables {
+    /// The first table that names a subnet, and the subnets that a second table names too.
+    named: Map<str, u64>,
+    contested: Map<str, bool>,
+    /// The main table of a VPC, and the VPCs where there are two or where a table does not say.
+    mains: Map<str, u64>,
+    unclear: Map<str, bool>,
+    /// Whether some table does not say which VPC it belongs to.
+    stray: bool,
 }
 
 pub struct World {
     account: str,
     subnets: Read,
     tables: Read,
+    uses: Tables,
     gateways: Read,
     endpoints: Read,
     block: Read,
@@ -63,12 +79,33 @@ priv fn texts(row: std.json.Value, field: str) -> Vec<str> {
     return out
 }
 
+/// Whether a value is this text. `as_str` would copy it first.
+priv fn same(v: std.json.Value, want: str) -> bool {
+    match v {
+        .Str { value } => value == want,
+        .Null | .Bool { .. } | .Number { .. } | .List { .. } | .Object { .. } => false,
+    }
+}
+
 priv fn is_text(row: std.json.Value, field: str, want: str) -> bool {
-    return (text(row, field) ?? "") == want
+    let .Some(v) = row.get_view(field) else { return want == "" }
+    return same(v, want)
+}
+
+priv fn lists(row: std.json.Value, field: str, want: str) -> bool {
+    let .Some(v) = row.get_view(field) else { return false }
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(item) {
+            if same(item, want) {
+                return true
+            }
+        }
+    }
+    return false
 }
 
 pub fn read(snapshot: std.json.Value, operation: str, needs: Vec<str>) -> Read {
-    let none = Read { rows: [], complete: false }
+    let none = Read { rows: [], complete: false, places: Map.new() }
     let .Some(all) = snapshot.get_view("operations") else { return none }
     for i in 0..all.len() {
         let .Some(part) = all.at_view(i) else { continue }
@@ -80,6 +117,7 @@ pub fn read(snapshot: std.json.Value, operation: str, needs: Vec<str>) -> Read {
         }
         let .Some(records) = part.get_view("records") else { return none }
         let rows: Vec<std.json.Value> = []
+        let places: Map<str, u64> = Map.new()
         for j in 0..records.len() {
             let .Some(row) = records.at_view(j) else { return none }
             for field in needs {
@@ -87,11 +125,48 @@ pub fn read(snapshot: std.json.Value, operation: str, needs: Vec<str>) -> Read {
                     return none
                 }
             }
+            if text(row, needs[0]) is .Some(id) {
+                if !places.contains_str(id) {
+                    places.insert(id, rows.len())
+                }
+            }
             rows.push(row.to_owned())
         }
-        return Read { rows: move rows, complete: !(flag(part, "truncated") ?? false) }
+        return Read { rows: move rows, complete: !(flag(part, "truncated") ?? false), places: move places }
     }
     return none
+}
+
+pub fn uses_of(tables: Read) -> Tables {
+    let named: Map<str, u64> = Map.new()
+    let contested: Map<str, bool> = Map.new()
+    let mains: Map<str, u64> = Map.new()
+    let unclear: Map<str, bool> = Map.new()
+    let stray = false
+    for i in 0..tables.rows.len() {
+        for id in texts(tables.rows[i], "subnet_ids") {
+            let first = named.lookup_str(id) ?? i
+            if first != i {
+                contested.insert(id.clone(), true)
+            } else {
+                named.insert(id.clone(), i)
+            }
+        }
+        let .Some(vpc) = text(tables.rows[i], "vpc_id") else {
+            stray = true
+            continue
+        }
+        let .Some(main) = flag(tables.rows[i], "main") else {
+            unclear.insert(vpc, true)
+            continue
+        }
+        if main && mains.contains_str(vpc) {
+            unclear.insert(vpc, true)
+        } else if main {
+            mains.insert(vpc, i)
+        }
+    }
+    return Tables { named: move named, contested: move contested, mains: move mains, unclear: move unclear, stray: stray }
 }
 
 pub fn world(snapshot: std.json.Value) -> World {
@@ -99,25 +174,18 @@ pub fn world(snapshot: std.json.Value) -> World {
     if snapshot.get_view("scope") is .Some(scope) {
         account = text(scope, "account") ?? ""
     }
+    let tables = read(snapshot, "ec2 describe-route-tables", ["route_table_id", "vpc_id", "main", "subnet_ids", "default_route_target", "internet_gateway_ids", "vpc_endpoint_ids", "network_interface_ids"])
+    let uses = uses_of(tables)
     return World {
         account: account,
         subnets: read(snapshot, "ec2 describe-subnets", ["subnet_id", "vpc_id", "owner_id"]),
-        tables: read(snapshot, "ec2 describe-route-tables", ["route_table_id", "vpc_id", "main", "subnet_ids", "default_route_target", "internet_gateway_ids", "vpc_endpoint_ids", "network_interface_ids"]),
+        tables: move tables,
+        uses: move uses,
         gateways: read(snapshot, "ec2 describe-internet-gateways", ["internet_gateway_id", "vpc_ids"]),
         endpoints: read(snapshot, "ec2 describe-vpc-endpoints", ["vpc_endpoint_id", "vpc_endpoint_type"]),
         block: read(snapshot, "ec2 describe-vpc-block-public-access-options", ["internet_gateway_block_mode", "state"]),
         exclusions: read(snapshot, "ec2 describe-vpc-block-public-access-exclusions", ["resource_arn", "internet_gateway_exclusion_mode", "state"]),
     }
-}
-
-/// The row of a read with this ID.
-priv fn find(r: Read, field: str, id: str) -> Option<u64> {
-    for i in 0..r.rows.len() {
-        if is_text(r.rows[i], field, id) {
-            return .Some(i)
-        }
-    }
-    return .None
 }
 
 priv fn verdict(status: str, move why: Vec<str>, association: str) -> Verdict {
@@ -134,33 +202,17 @@ priv fn verdict(status: str, move why: Vec<str>, association: str) -> Verdict {
 /// The table that a subnet names, or the main table of its VPC when all tables were seen and none
 /// names the subnet. Anything contradictory or unknown on the way is no table.
 pub fn table_of(w: World, id: str, vpc: str) -> Option<(u64, str)> {
-    let named: Vec<u64> = []
-    for i in 0..w.tables.rows.len() {
-        if texts(w.tables.rows[i], "subnet_ids").contains(id) {
-            named.push(i)
-        }
-    }
-    if named.len() == 1 && is_text(w.tables.rows[named[0]], "vpc_id", vpc) {
-        return .Some((named[0], "explicit"))
-    }
-    if !named.is_empty() || !w.tables.complete {
+    if w.uses.contested.contains_str(id) {
         return .None
     }
-    let mains: Vec<u64> = []
-    for i in 0..w.tables.rows.len() {
-        let .Some(owner) = text(w.tables.rows[i], "vpc_id") else { return .None }
-        if owner != vpc {
-            continue
-        }
-        let .Some(main) = flag(w.tables.rows[i], "main") else { return .None }
-        if main {
-            mains.push(i)
-        }
+    if w.uses.named.lookup_str(id) is .Some(t) {
+        return if is_text(w.tables.rows[t], "vpc_id", vpc) { .Some((t, "explicit")) } else { .None }
     }
-    if mains.len() != 1 {
+    if !w.tables.complete || w.uses.stray || w.uses.unclear.contains_str(vpc) {
         return .None
     }
-    return .Some((mains[0], "main"))
+    let .Some(t) = w.uses.mains.lookup_str(vpc) else { return .None }
+    return .Some((t, "main"))
 }
 
 /// The mode of the block, when it is known and settled.
@@ -212,7 +264,7 @@ pub fn gate(w: World, mode: str, id: str, vpc: str) -> Gate {
 }
 
 pub fn judge_subnet(w: World, id: str) -> Verdict {
-    let .Some(at) = find(w.subnets, "subnet_id", id) else {
+    let .Some(at) = w.subnets.places.lookup_str(id) else {
         return verdict("inconclusive", [if w.subnets.complete { "not_found" } else { "subnets_incomplete" }], "")
     }
     if !is_text(w.subnets.rows[at], "owner_id", w.account) {
@@ -227,11 +279,11 @@ pub fn judge_subnet(w: World, id: str) -> Verdict {
     let doubt: Vec<str> = []
     let closed: Vec<str> = []
     for g in texts(w.tables.rows[t], "internet_gateway_ids") {
-        let .Some(i) = find(w.gateways, "internet_gateway_id", g) else {
+        let .Some(i) = w.gateways.places.lookup_str(g) else {
             doubt.push("gateway_not_visible:$g")
             continue
         }
-        if !texts(w.gateways.rows[i], "vpc_ids").contains(vpc) {
+        if !lists(w.gateways.rows[i], "vpc_ids", vpc) {
             closed.push("gateway_not_attached:$g")
             continue
         }
@@ -251,7 +303,7 @@ pub fn judge_subnet(w: World, id: str) -> Verdict {
     }
     for e in texts(w.tables.rows[t], "vpc_endpoint_ids") {
         let kind = ""
-        if find(w.endpoints, "vpc_endpoint_id", e) is .Some(i) {
+        if w.endpoints.places.lookup_str(e) is .Some(i) {
             kind = text(w.endpoints.rows[i], "vpc_endpoint_type") ?? ""
         }
         if kind == "" {
@@ -307,24 +359,23 @@ pub fn judge_vpc(w: World, id: str) -> Verdict {
     return verdict("satisfied", ["every_subnet_satisfied"], "")
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        let args = std.os.args()
-        if args.len() != 1 {
-            return 2
-        }
-        let input = std.sys.Fs.read_text(args[0]) catch { _ => return 2 }
-        let out = std.bytes.Bytes.new()
-        for line in std.text.lines(input) {
-            let task = std.json.decode<std.json.Value>(line) catch { _ => return 2 }
-            let .Some(snapshot) = task.get_view("snapshot") else { return 2 }
-            let w = world(snapshot)
-            for id in texts(task, "subjects") {
-                let v = if std.text.starts_with(id, "vpc-") { judge_vpc(w, id) } else { judge_subnet(w, id) }
-                out.push_str("$id ${v.status} because=${std.text.join(v.because, ",")} path=${std.text.join(v.path, ",")} association=${v.association}\n")
-            }
-        }
-        std.sys.Stdio.write_out(out.view_of()) catch { _ => return 2 }
-        return 0
+/// One task in, one line for each subject out. The answer is the size of the output, which is
+/// written only when it fits, or 0 when the task cannot be read.
+@export("bornage_judge")
+pub fn bornage_judge(input: [u8], mut out: [u8]) -> u32 {
+    let task = std.json.decode_bytes<std.json.Value>(input) catch { _ => return 0 }
+    let .Some(snapshot) = task.get_view("snapshot") else { return 0 }
+    let w = world(snapshot)
+    let lines = std.bytes.Bytes.new()
+    for id in texts(task, "subjects") {
+        let v = if std.text.starts_with(id, "vpc-") { judge_vpc(w, id) } else { judge_subnet(w, id) }
+        lines.push_str("$id ${v.status} because=${std.text.join(v.because, ",")} path=${std.text.join(v.path, ",")} association=${v.association}\n")
     }
+    let all = lines.view_of()
+    if all.len() <= out.len() {
+        for i in 0..all.len() {
+            out[i] = all[i]
+        }
+    }
+    return all.len().to_u32()
 }

@@ -105,20 +105,29 @@ func (e *Engine) Snapshot(ctx context.Context, targets []config.Target, operatio
 		res.Reads = len(ops)
 		var rows [][]report.Record
 		rows, res.Sources = e.readAll(ctx, t, ops, allFields)
-		for i, s := range res.Sources {
-			part := snapshotRead{Operation: s.Operation, Truncated: s.Truncated, Records: append([]report.Record{}, rows[i]...)}
-			if s.Error != nil {
-				part.Error = s.Error.Code
-			}
+		snap.Operations = saved(rows, res.Sources)
+		for _, s := range res.Sources {
 			if s.Truncated {
 				res.Truncated = []string{"source"}
 			}
-			snap.Operations = append(snap.Operations, part)
 			res.Observed += s.Observed
 		}
 	}
 	rep.Results = []report.Result{res}
 	return snap, rep, audit(rep)
+}
+
+// saved puts what was read in the form of a snapshot.
+func saved(rows [][]report.Record, sources []report.Source) []snapshotRead {
+	var out []snapshotRead
+	for i, s := range sources {
+		part := snapshotRead{Operation: s.Operation, Truncated: s.Truncated, Records: append([]report.Record{}, rows[i]...)}
+		if s.Error != nil {
+			part.Error = s.Error.Code
+		}
+		out = append(out, part)
+	}
+	return out
 }
 
 var (

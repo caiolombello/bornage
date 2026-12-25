@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `bornage verify` works out every answer twice, with [two programs that share no code](docs/adr/0014-two-judges.md). The second is written in [Blood](https://github.com/anomalyco/blood) and runs inside bornage in a WebAssembly sandbox, without files, network or credentials. An answer stands only when both agree. If not, it is `inconclusive` with `judges_disagree` or `judge_failed`
+- Nothing else to install. `verify` takes about 0.1 s longer, and the program grows by 3 MB
+
 ## 0.12.0 2026-12-24
 
 - `bornage verify no-internet-gateway-path ID...` checks that the internet has [no way into a subnet or VPC](docs/adr/0012-verify.md) through an internet gateway. The answer is `violated` with the path, `satisfied`, or `inconclusive` with the reason, and the reads behind it. The exit code is 0 only when all are satisfied

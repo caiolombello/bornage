@@ -51,6 +51,8 @@ It was chosen because six operations of the catalog are enough to decide it. "No
 | `satisfied` | Every read it rests on is complete, and no route leaves the model |
 | `inconclusive` | Everything else. `because` names what was missing, or what is outside the model |
 
+Every verdict is [given twice](0014-two-judges.md), by two programs, and stands only when they agree.
+
 A route to a firewall endpoint or to a network interface is `inconclusive`, because what sits behind it decides.
 
 **What was seen, and what follows from it.**
@@ -84,7 +86,7 @@ The maintainer confirmed four of these on 2026-12-24: snapshots as the cache, pa
 - A table of cases with the expected verdict and reason for each: attached and detached gateways, main and explicit tables, each mode of the block and its exclusions, shared subnets, endpoints, and each read missing, failed or cut.
 - The projection of a route table, for a route over IPv4, over IPv6, to a narrow range and to a prefix list.
 - 2,000 random networks, each built from the answer it must give. Then some of the facts are taken away, in five ways. A verdict may become `inconclusive`, but never turn into the opposite.
-- 20,000 random networks that may contradict themselves, judged a second time by [a program in another language](0013-blood.md) that was written from this document.
+- 20,000 random networks that may contradict themselves, judged a second time by [a program in another language](0014-two-judges.md) that was written from this document.
 - The command on snapshots from before and after a route changed, on one without the needed reads, and with a limit that cuts the output.
 - The synthetic account in `scripts/offline.sh`.
 

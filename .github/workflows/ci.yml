@@ -64,16 +64,14 @@ jobs:
       - name: SQL parser fuzzing
         run: go test ./internal/engine -run '^$' -fuzz FuzzSQL -fuzztime 60s
 
-  # A second opinion on `bornage verify`, from a program that is only used here.
-  # Not a required check: its compiler is pre-alpha. See docs/adr/0013-blood.md.
-  blood:
-    runs-on: ubuntu-latest
+  # The module inside bornage is what its source gives. The tests above run it.
+  # Not a required check, but a release needs the same: see release.yml.
+  judge:
+    runs-on: ubuntu-24.04 # for its Clang: another version writes other bytes
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: scripts/blood_check.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang-18 lld-18
+      - run: scripts/blood_build.sh

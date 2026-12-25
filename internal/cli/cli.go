@@ -894,6 +894,9 @@ It reads one target live, or with --snapshot a file that "bornage snapshot"
 wrote, without contacting anything. To check a change, run it on a snapshot
 from before and one from after. "-" reads the snapshot from standard input.
 
+Two programs work out every answer. When they differ it is inconclusive, with
+judges_disagree, or judge_failed when the second one gave none.
+
 What is violated comes first, then what is inconclusive. The exit code is 0
 only when every status is satisfied and no read failed.`,
 		Example: `  bornage verify no-internet-gateway-path vpc-0123456789abcdef0 -t lab-east
@@ -916,7 +919,7 @@ only when every status is satisfied and no read failed.`,
 				if err != nil {
 					return err
 				}
-				if rep, err = engine.VerifySnapshot(snap, args[1:]); err != nil {
+				if rep, err = engine.VerifySnapshot(cmd.Context(), snap, args[1:]); err != nil {
 					return err
 				}
 			} else {

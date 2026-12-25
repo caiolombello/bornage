@@ -1,0 +1,7 @@
+Package {
+    name: "judge"
+    src: "."
+    entry: "judge.bornage_judge"
+    caps: []
+    ffi: Ffi { symbols: ["bornage_judge"] }
+}

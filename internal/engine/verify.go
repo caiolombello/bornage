@@ -8,6 +8,7 @@ import (
 
 	"github.com/caiolombello/bornage/internal/catalog"
 	"github.com/caiolombello/bornage/internal/config"
+	"github.com/caiolombello/bornage/internal/judge"
 	"github.com/caiolombello/bornage/internal/report"
 )
 
@@ -29,6 +30,8 @@ const verifyNote = "Satisfied means: in this model no route leads from the subne
 var (
 	ErrInvariant = errors.New("unknown invariant")
 	ErrVerify    = errors.New("verify takes one target or one snapshot, and the IDs of subnets or VPCs, each once")
+
+	verdicts = []string{violated, inconclusive, satisfied} // in the order of a report
 
 	verifyReads = []verifyRead{
 		{"ec2 describe-subnets", []string{"subnet_id", "vpc_id", "owner_id"}},
@@ -76,23 +79,32 @@ func (e *Engine) Verify(ctx context.Context, targets []config.Target, subjects [
 		}
 		ops := VerifyOperations()
 		rows, sources := e.readAll(ctx, t, ops, allFields)
-		return verify(*scope(t), ops, rows, sources, subjects)
+		return verify(ctx, judge.Ask, *scope(t), ops, rows, sources, saved(rows, sources), subjects)
 	})
 	rep.Filter = verifyFilter(subjects)
 	return rep, err
 }
 
 // VerifySnapshot judges them as a saved snapshot shows them, with no call to AWS.
-func VerifySnapshot(snap *Snapshot, subjects []string) (report.Report, error) {
+func VerifySnapshot(ctx context.Context, snap *Snapshot, subjects []string) (report.Report, error) {
 	if !verifiable(subjects) {
 		return report.Report{}, ErrVerify
 	}
+	ops, rows, sources := snap.verifyRows()
+	res := verify(ctx, judge.Ask, snap.Scope, ops, rows, sources, snap.Operations, subjects)
+	res.Note = "From a snapshot taken at " + snap.Taken + ". " + res.Note
+	return report.Report{Operation: "verify", Freshness: "local", Filter: verifyFilter(subjects), Results: []report.Result{res}}, nil
+}
+
+// verifyRows takes from a snapshot what verify would read. A read without a
+// field that a verdict needs does not count.
+func (s *Snapshot) verifyRows() ([]*catalog.Op, [][]report.Record, []report.Source) {
 	ops := VerifyOperations()
 	rows, sources := make([][]report.Record, len(ops)), make([]report.Source, len(ops))
 	for i, op := range ops {
 		sources[i] = report.Source{Operation: op.Name()}
 		at := slices.IndexFunc(verifyReads, func(r verifyRead) bool { return r.operation == op.Name() })
-		part := snap.find(op.Name())
+		part := s.find(op.Name())
 		lacks := func(r report.Record) bool {
 			return slices.ContainsFunc(verifyReads[at].needs, func(f string) bool { return !has(r, f) })
 		}
@@ -105,9 +117,7 @@ func VerifySnapshot(snap *Snapshot, subjects []string) (report.Report, error) {
 			rows[i], sources[i].Observed, sources[i].Truncated = part.Records, len(part.Records), part.Truncated
 		}
 	}
-	res := verify(snap.Scope, ops, rows, sources, subjects)
-	res.Note = "From a snapshot taken at " + snap.Taken + ". " + res.Note
-	return report.Report{Operation: "verify", Freshness: "local", Filter: verifyFilter(subjects), Results: []report.Result{res}}, nil
+	return ops, rows, sources
 }
 
 func verifyFilter(subjects []string) []string {
@@ -152,25 +162,32 @@ type ruling struct {
 	evidence    []string // operation, resource and field to read again
 }
 
-func verify(sc report.Scope, ops []*catalog.Op, rows [][]report.Record, sources []report.Source, subjects []string) report.Result {
-	v := &verifier{g: newGraph(ops, rows, sources), account: sc.Account}
-	v.block = newBlockade(sc.Account, v.g.rows["vpc_access_block"], v.g.rows["vpc_access_exclusion"], v.g.complete("vpc_access_block") && v.g.complete("vpc_access_exclusion"))
-	res := report.Result{Scope: &sc, Note: verifyNote}
-	for _, id := range subjects {
-		if strings.HasPrefix(id, "vpc-") {
-			res.Records = append(res.Records, v.vpc(id))
-		} else {
-			res.Records = append(res.Records, v.subnet(id).record("subnet", id))
-		}
-	}
+// verify judges twice: here, and by the same rules written a second time.
+func verify(ctx context.Context, ask secondJudge, sc report.Scope, ops []*catalog.Op, rows [][]report.Record, sources []report.Source, parts []snapshotRead, subjects []string) report.Result {
+	g := newGraph(ops, rows, sources)
+	res := report.Result{Scope: &sc, Note: verifyNote, Records: firstJudge(sc, g, subjects)}
+	reconcile(ctx, ask, sc, parts, res.Records)
 	// --limit and --bytes cut the end, and what is wrong must not be there.
-	order := []any{violated, inconclusive, satisfied}
 	slices.SortStableFunc(res.Records, func(a, b report.Record) int {
-		return slices.Index(order, a.Get("status")) - slices.Index(order, b.Get("status"))
+		return slices.Index(verdicts, a.Get("status").(string)) - slices.Index(verdicts, b.Get("status").(string))
 	})
 	res.Matched = len(res.Records)
-	v.g.account(&res)
+	g.account(&res)
 	return res
+}
+
+func firstJudge(sc report.Scope, g *graph, subjects []string) []report.Record {
+	v := &verifier{g: g, account: sc.Account}
+	v.block = newBlockade(sc.Account, g.rows["vpc_access_block"], g.rows["vpc_access_exclusion"], g.complete("vpc_access_block") && g.complete("vpc_access_exclusion"))
+	var out []report.Record
+	for _, id := range subjects {
+		if strings.HasPrefix(id, "vpc-") {
+			out = append(out, v.vpc(id))
+		} else {
+			out = append(out, v.subnet(id).record("subnet", id))
+		}
+	}
+	return out
 }
 
 func (d ruling) record(kind, id string, more ...report.Cell) report.Record {

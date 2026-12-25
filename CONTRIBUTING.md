@@ -14,7 +14,7 @@ Tests run against synthetic data. Never commit real account IDs, names or output
 
 `scripts/kube_check.py` compares every kind with a real Kubernetes API server, field by field. It needs kubectl and [kind](https://kind.sigs.k8s.io), creates its own cluster with its own kubeconfig and deletes it. It does not touch yours. With `--reuse NAME` it keeps the cluster for the next run.
 
-`scripts/blood_check.sh` compares `bornage verify` with [a second implementation of its rules](docs/adr/0013-blood.md). It needs Linux on x86-64 and Clang, and downloads a compiler of 126 MB. If you change what `verify` decides, change `internal/engine/testdata/blood/judge.blood` as well, from the text of the ADR and not from the Go code.
+`bornage verify` judges twice, in Go and in [Blood](docs/adr/0014-two-judges.md). If you change what it decides, change `internal/judge/judge.blood` as well, from the text of [the ADR](docs/adr/0012-verify.md) and not from the Go code. Then run `scripts/blood_build.sh --write` and commit the module with its source. The script needs Linux on x86-64 with Clang and LLD 18.1.3, as in Ubuntu 24.04, and downloads a compiler of 126 MB. You do not need any of that for other changes.
 
 ## Add an operation
 
